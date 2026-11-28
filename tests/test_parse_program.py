@@ -195,3 +195,60 @@ def test_parse_program_and_html_ignore_all_zero_placeholder_agf(tmp_path):
 
 
 
+
+
+_DAY_HTML = '<a id="Adana" data-sehir-id="3" href="#">Adana Y.G.</a>'
+_CITY_HTML = """
+<a id="anc77" href="#">1. Koşu 14.30</a>
+<div id="kosubilgisi-77"><table>
+  <tr><td class="gunluk-GunlukYarisProgrami-SiraId">1</td>
+      <td class="gunluk-GunlukYarisProgrami-Gny">3,45</td>
+      <td class="gunluk-GunlukYarisProgrami-AGFORAN" title="%60.0(1)">%60(1)</td></tr>
+  <tr><td class="gunluk-GunlukYarisProgrami-SiraId">2</td>
+      <td class="gunluk-GunlukYarisProgrami-Gny">12,60</td>
+      <td class="gunluk-GunlukYarisProgrami-AGFORAN" title="%40.0(2)">%40(2)</td></tr>
+</table></div>
+"""
+_CSV = (
+    "Adana;(21. Yarış Günü);27/10/2026\n"
+    "1. Kosu :   14.30;Handikap 15 /H2; 2 Yaşlı İngilizler; kg; 1200m; Sentetik\n"
+    "1;ALAZVUR;3y k e;BABA1;ANNE1;58;M.KAYA;SAH1;ANT1;1;%60(1);49;K1;10;17;\n"
+    "2;GÜMÜŞ;3y k e;BABA2;ANNE2;58;A.ASLAN;SAH2;ANT2;2;%40(2);47;K2;14;17;\n"
+)
+
+
+def _run_snapshot(tmp_path, monkeypatch, city_html):
+    import sqlite3
+    from scripts import snapshot_agf as sa
+
+    def fake_get(url, **kw):
+        if url.endswith(".csv") or "GunlukYarisProgrami-TR.csv" in url:
+            return 200, _CSV.encode("utf-8")
+        if "/Info/Page/" in url:
+            return 200, _DAY_HTML.encode("utf-8")
+        if "/Info/Sehir/" in url:
+            assert kw.get("extra_headers") == {"X-Requested-With": "XMLHttpRequest"}
+            return (200, city_html.encode("utf-8")) if city_html is not None else (500, b"")
+        raise AssertionError(url)
+
+    monkeypatch.setattr(sa, "get", fake_get)
+    monkeypatch.setattr(sa, "DELAY", 0)
+    sa._SEHIR_IDS.clear()
+    db = str(tmp_path / "g.db")
+    n = sa.snapshot_agf("2026-10-27", db_path=db, prog_dir=str(tmp_path / "prog"), cities=["Adana"])
+    conn = sqlite3.connect(db)
+    rows = conn.execute("SELECT prog_no, agf_pct, ganyan_live FROM agf_snapshots ORDER BY prog_no").fetchall()
+    conn.close()
+    return n, rows
+
+
+def test_snapshot_agf_stores_live_ganyan_from_html(tmp_path, monkeypatch):
+    n, rows = _run_snapshot(tmp_path, monkeypatch, _CITY_HTML)
+    assert n == 2
+    assert rows == [(1, 60.0, pytest.approx(3.45)), (2, 40.0, pytest.approx(12.60))]
+
+
+def test_snapshot_agf_still_stores_agf_when_live_html_fails(tmp_path, monkeypatch):
+    n, rows = _run_snapshot(tmp_path, monkeypatch, None)       # HTML 500 -> canlı oran yok, AGF yine kaydedilir
+    assert n == 2
+    assert rows == [(1, 60.0, None), (2, 40.0, None)]

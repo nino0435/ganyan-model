@@ -12,11 +12,14 @@ from zoneinfo import ZoneInfo
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from ganyan.db import init_db, upsert_program
+from ganyan.live_odds import city_program_url, day_program_url, parse_cities, parse_program_live
 from ganyan.parse_program import parse_program_file
 from ganyan.parse_results import num
 from ganyan.tjk import DELAY, domestic_cities, get, program_csv_url
 
 IST_TZ = ZoneInfo("Europe/Istanbul")
+_XHR_HEADERS = {"X-Requested-With": "XMLHttpRequest"}
+_SEHIR_IDS = {}   # {tarih: {şehir: SehirId}} — gün sayfası her çağrıda yeniden indirilmesin
 
 
 def parse_live_program_html(html_text, date_str, city):
@@ -76,6 +79,39 @@ def parse_live_program_html(html_text, date_str, city):
     return cleaned
 
 
+def _sehir_ids(date_str, need):
+    """Gün sayfasından {şehir: SehirId}; yalnız eksik şehir varsa indirir. Hata -> eldeki (boş olabilir)."""
+    ids = _SEHIR_IDS.setdefault(date_str, {})
+    if any(c not in ids for c in need):
+        try:
+            st, body = get(day_program_url(date_str), tries=2, timeout=15)
+            time.sleep(DELAY)
+            if st == 200 and body:
+                ids.update(dict(parse_cities(body.decode("utf-8", "replace"))))
+        except Exception:
+            pass
+    return ids
+
+
+def _live_gny_map(date_str, city, ids):
+    """{(race_id, prog_no): canlı ganyan oranı}. Program CSV'sinde canlı oran yok, yalnız HTML'de var.
+
+    En iyi çaba: herhangi bir hatada boş döner, AGF kaydını engellemez.
+    """
+    sehir_id = ids.get(city)
+    if sehir_id is None:
+        return {}
+    try:
+        st, body = get(city_program_url(date_str, city, sehir_id), tries=2, timeout=20, extra_headers=_XHR_HEADERS)
+        time.sleep(DELAY)
+        if st != 200 or not body:
+            return {}
+        rows = parse_program_live(body.decode("utf-8", "replace"), date_str, city)
+    except Exception:
+        return {}
+    return {(r["race_id"], r["prog_no"]): r["ganyan_live"] for r in rows if r["ganyan_live"] is not None}
+
+
 def snapshot_agf(date_str, db_path="data/ganyan.db", prog_dir="data/raw/program", cities=None):
     """Fetch cache-busted program CSVs for date_str, upsert program, and record agf_snapshots."""
     os.makedirs(prog_dir, exist_ok=True)
@@ -86,6 +122,7 @@ def snapshot_agf(date_str, db_path="data/ganyan.db", prog_dir="data/raw/program"
     if cities is None:
         cities = domestic_cities(date_str, page_type="GunlukYarisProgrami")
 
+    sehir_ids = _sehir_ids(date_str, cities)
     inserted = 0
     for city in cities:
         url = program_csv_url(date_str, city, cache_bust=ts)
@@ -101,6 +138,7 @@ def snapshot_agf(date_str, db_path="data/ganyan.db", prog_dir="data/raw/program"
 
         cur = conn.cursor()
         city_snaps = 0
+        gny_live = _live_gny_map(date_str, city, sehir_ids)
         for run in parsed["runners"]:
             if run["agf_pct"] is not None:
                 cur.execute(
@@ -108,7 +146,8 @@ def snapshot_agf(date_str, db_path="data/ganyan.db", prog_dir="data/raw/program"
                     INSERT INTO agf_snapshots (race_id, prog_no, captured_at, agf_pct, agf_rank, ganyan_live)
                     VALUES (?, ?, ?, ?, ?, ?)
                     """,
-                    (run["race_id"], run["prog_no"], now_iso, run["agf_pct"], run["agf_rank"], None),
+                    (run["race_id"], run["prog_no"], now_iso, run["agf_pct"], run["agf_rank"],
+                     gny_live.get((run["race_id"], run["prog_no"]))),
                 )
                 city_snaps += 1
         conn.commit()
