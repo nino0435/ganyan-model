@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Sanal ganyan bayisi — canlı veriyle 15 kumarbazı paper-trade eder (gerçek para yok).
 
-İki iz, paralel:
-  - Track A ("A_kapanis_v10"): kapanışa yakın AGF + v10_hlb (canlı pipeline'ın zaten ürettiği,
-    due_max_min<=8dk penceresindeki predictions_v5 satırları kullanılır; ek model çağrısı yok).
+Beş paralel iz:
+  - Track A-v7/v8/v9/v10 ("A_kapanis_v7", "A_kapanis_v8", "A_kapanis_v9", "A_kapanis_v10"):
+    kapanışa yakın AGF + ilgili canlı modelin (v7_tcjp, v8_an, v9_kssb, v10_hlb) due_max_min<=8dk
+    penceresindeki predictions_v5 satırları kullanılır; ek model çağrısı yok.
   - Track B ("B_sabah_fund06"): günün ilk AGF'si + fund_06 (forward_v5.py --due-max-min çok büyük
     verilerek ayrı bir çıktı db'sine (--out) tek seferlik, günün tüm koşuları için erken tahmin
     yazdırılır; bu, normal canlı akıştaki predictions_v5'i ETKİLEMEZ).
@@ -14,9 +15,9 @@ Altılı Ayşe / Kuponcu Kemal: hangi 6 koşunun altılı olduğu artık TJK'nı
 
 Alt komutlar:
   place-b  : sabah erken fund_06 koşusunu (forward_v5.py) çalıştırıp 15 kumarbazın seçimini kaydet.
-  place-a  : günün (zaten üretilmiş) v10_hlb kapanış tahminlerinden 15 kumarbazın seçimini kaydet.
+  place-a  : günün (zaten üretilmiş) v7/v8/v9/v10 kapanış tahminlerinden 4 Track A izinin bahislerini kaydet.
   settle   : sonuçlanmış koşuların bekleyen bahislerini gerçek ödemeyle kapat.
-  report   : state/VIRTUAL_BAYI.md yaz (her kumarbaz x iz: kasa, bahis sayısı, isabet).
+  report   : state/VIRTUAL_BAYI.md yaz (üstte model bazlı özet, altta her iz x kumarbaz: kasa, bahis, isabet).
 
 Kumarbaz kuralları: docs/KUMARBAZ_BULGULAR.md.
 """
@@ -56,10 +57,33 @@ CREATE TABLE IF NOT EXISTS vb_bets (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_vb_bets_unique ON vb_bets(track, persona, race_id, bet_type);
 """
 
+TRACK_A_MODELS = (
+    ("A_kapanis_v7", "v7_tcjp", "Track A-v7 (kapanış + v7_tcjp)", "A-v7"),
+    ("A_kapanis_v8", "v8_an", "Track A-v8 (kapanış + v8_an)", "A-v8"),
+    ("A_kapanis_v9", "v9_kssb", "Track A-v9 (kapanış + v9_kssb)", "A-v9"),
+    ("A_kapanis_v10", "v10_hlb", "Track A-v10 (kapanış + v10_hlb)", "A-v10"),
+)
+TRACK_B = ("B_sabah_fund06", "fund_06", "Track B (sabah + fund_06)", "B-sabah")
+ALL_TRACKS = TRACK_A_MODELS + (TRACK_B,)
+
 
 def ensure_schema(conn):
     conn.executescript(VB_SCHEMA_SQL)
     conn.commit()
+
+
+def _has_predictions(pred_conn, date_str, model_version):
+    """Belirtilen tarih ve model için predictions_v5 içinde en az bir satır var mı?"""
+    try:
+        return (
+            pred_conn.execute(
+                "SELECT 1 FROM predictions_v5 WHERE model_version = ? AND race_id LIKE ? LIMIT 1",
+                (model_version, f"{date_str}%"),
+            ).fetchone()
+            is not None
+        )
+    except sqlite3.OperationalError:
+        return False
 
 
 def _open(path):
@@ -222,21 +246,32 @@ def cmd_place_b(args):
 
 
 def cmd_place_a(args):
-    """Günün (zaten üretilmiş) v10_hlb kapanış tahminlerinden Track A'nın bahislerini kaydet."""
+    """Günün (zaten üretilmiş) v7/v8/v9/v10 kapanış tahminlerinden tüm Track A izlerinin bahislerini kaydet."""
     main_conn = _open(args.main_db)
     state_conn = _open(args.state_db)
     ensure_schema(state_conn)
     try:
-        day = build_day(main_conn, state_conn, args.date, "v10_hlb", snap_which="max")
-        day_by_rid = {r.rid: r for r in day}
         groups = _altili_groups(main_conn, args.date)
         now_iso = datetime.datetime.now().isoformat(timespec="seconds")
         total = 0
-        for _name, _kind, fn, _bet_type in PERSONAS:
-            total += _insert_picks(state_conn, "A_kapanis_v10", fn(day), now_iso, replace=False)
-        for _name, _kind, fn, _bet_type in ALTILI_PERSONAS:
-            total += _insert_picks(state_conn, "A_kapanis_v10", fn(groups, day_by_rid), now_iso, replace=False)
-        print(f"[virtual_bayi] place-a: {len(day)} koşu, {total} yeni bahis (Track A)")
+        for track, model_version, _label, _short in TRACK_A_MODELS:
+            if not _has_predictions(state_conn, args.date, model_version):
+                print(
+                    f"[virtual_bayi] place-a ({track}): {args.date} için {model_version} tahmini yok, atlandı"
+                )
+                continue
+            day = build_day(main_conn, state_conn, args.date, model_version, snap_which="max")
+            day_by_rid = {r.rid: r for r in day}
+            n_track = 0
+            for _name, _kind, fn, _bet_type in PERSONAS:
+                n_track += _insert_picks(state_conn, track, fn(day), now_iso, replace=False)
+            for _name, _kind, fn, _bet_type in ALTILI_PERSONAS:
+                n_track += _insert_picks(
+                    state_conn, track, fn(groups, day_by_rid), now_iso, replace=False
+                )
+            total += n_track
+            print(f"[virtual_bayi] place-a ({track}): {len(day)} koşu, {n_track} yeni bahis")
+        print(f"[virtual_bayi] place-a toplam: {total} yeni bahis")
     finally:
         main_conn.close()
         state_conn.close()
@@ -476,22 +511,42 @@ def cmd_report(args):
     try:
         lines = ["# Sanal Bayi — Canlı Kumarbaz Defteri\n"]
         lines.append(
-            "> Gerçek para yok. 15 kumarbaz (`docs/KUMARBAZ_BULGULAR.md`), iki paralel izde: "
-            "**Track A** kapanışa yakın AGF + `v10_hlb`, **Track B** sabah erken AGF + `fund_06`. "
+            "> Gerçek para yok. 15 kumarbaz (`docs/KUMARBAZ_BULGULAR.md`), beş paralel izde: "
+            "**Track A-v7/v8/v9/v10** kapanışa yakın AGF + ilgili canlı model (`v7_tcjp`, `v8_an`, `v9_kssb`, `v10_hlb`), "
+            "**Track B** sabah erken AGF + `fund_06`. "
             "Kasa 10.000 TL; ganyan/plase/ikili/sıralı/üçlü/çifte bahis 50 TL, Altılı Ayşe/Kuponcu "
             "Kemal'in kupon maliyeti değişken (en çok 200 TL). Kurallar `ganyan/kumarbaz_personas.py`'de, "
             "geriye dönük simülasyonla birebir aynı. "
-            "**Not:** Bitik Bilal (kaybedince bahis ikiye katlanır) ve Stratejik Selin (çeyrek Kelly) bahis tutarını "
-            "sonuçlanma sırasına göre belirler; bekleyen bahislerde tutar henüz belli değildir (gösterilen 50 TL "
-            "yer tutucudur). Selin'in Kelly'nin elediği bahisleri \"Boş\" sütununa düşer.\n"
+            "**Not:** `v7`/`v8`/`v9` izleri `v10` ve `fund_06`'dan sonra eklendiği için kasa yanında sonuçlanan "
+            "bahis sayısı da karşılaştırılmalıdır. Bitik Bilal (kaybedince bahis ikiye katlanır) ve Stratejik Selin "
+            "(çeyrek Kelly) bahis tutarını sonuçlanma sırasına göre belirler; bekleyen bahislerde tutar henüz belli "
+            "değildir (gösterilen 50 TL yer tutucudur). Selin'in Kelly'nin elediği bahisleri \"Boş\" sütununa düşer.\n"
         )
         all_personas = list(PERSONAS) + list(ALTILI_PERSONAS)
-        for track, label in (("A_kapanis_v10", "Track A (kapanış + v10_hlb)"), ("B_sabah_fund06", "Track B (sabah + fund_06)")):
+        ledgers = {
+            (track, name): _ledger(state_conn, track, name)
+            for track, _mv, _label, _short in ALL_TRACKS
+            for name, *_ in all_personas
+        }
+
+        short_headers = " | ".join(short for _t, _mv, _l, short in ALL_TRACKS)
+        short_align = "|".join("---:" for _ in ALL_TRACKS)
+        lines.append("\n## Model Bazlı Kasa Özeti (TL — sonuçlanan bahis)\n")
+        lines.append(f"| Kumarbaz | {short_headers} |")
+        lines.append(f"|---|{short_align}|")
+        for name, *_ in all_personas:
+            cells = " | ".join(
+                f"{ledgers[(track, name)]['bank']:,.0f} ({ledgers[(track, name)]['n_settled']})"
+                for track, _mv, _l, _short in ALL_TRACKS
+            )
+            lines.append(f"| {name} | {cells} |")
+
+        for track, _mv, label, _short in ALL_TRACKS:
             lines.append(f"\n## {label}\n")
             lines.append("| Kumarbaz | Kasa (TL) | Sonuçlanan | İsabet | Bekleyen | Boş (oynanmamış) |")
             lines.append("|---|---:|---:|---:|---:|---:|")
             for name, *_ in all_personas:
-                led = _ledger(state_conn, track, name)
+                led = ledgers[(track, name)]
                 hit = f"{led['n_hit'] / led['n_settled']:.1%}" if led["n_settled"] else "—"
                 lines.append(
                     f"| {name} | {led['bank']:,.0f} | {led['n_settled']} | {hit} | "
@@ -517,7 +572,7 @@ def build_arg_parser():
     p.add_argument("--model-cache-dir", default="data/forward_models")
     p.set_defaults(func=cmd_place_b)
 
-    p = sub.add_parser("place-a", help="Kapanış v10_hlb + Track A bahislerini yerleştir")
+    p = sub.add_parser("place-a", help="Kapanış v7/v8/v9/v10 + Track A bahislerini yerleştir")
     p.add_argument("--date", required=True)
     p.set_defaults(func=cmd_place_a)
 

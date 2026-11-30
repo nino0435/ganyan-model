@@ -382,3 +382,198 @@ def test_altili_groups_place_and_settle_end_to_end():
     win, odds_ret = vb._settle_one(main, "altili", None, combo, stake=stake)
     assert win is True
     assert odds_ret * stake == pytest.approx(50_000.0)
+
+
+def _write_multi_model_fixture(tmp_path, pred_by_model, status="scheduled"):
+    from scripts.forward_v5 import PREDICTIONS_V5_SQL
+
+    main_path = tmp_path / "main.db"
+    state_path = tmp_path / "state.db"
+
+    main = sqlite3.connect(str(main_path))
+    main.executescript(
+        """
+        CREATE TABLE races (race_id TEXT PRIMARY KEY, date TEXT, city TEXT, race_no INT,
+                             post_time TEXT, status TEXT);
+        CREATE TABLE runners (race_id TEXT, prog_no INT, horse_key TEXT, finish INT, ganyan REAL,
+                              scratched INT DEFAULT 0);
+        CREATE TABLE agf_snapshots (race_id TEXT, prog_no INT, captured_at TEXT, agf_pct REAL, ganyan_live REAL);
+        CREATE TABLE bets (race_id TEXT, bet TEXT, combo TEXT, payout REAL);
+        CREATE TABLE altili (date TEXT, city TEXT, which INT, start_race INT, end_race INT,
+                              legs TEXT, payout REAL, PRIMARY KEY(date, city, which));
+        """
+    )
+    _add_race(
+        main,
+        "2026-03-01_Adana_1",
+        "2026-03-01",
+        "Adana",
+        1,
+        "12:00",
+        status,
+        [(1, "h1", 1 if status == "result" else None, 2.0, 0),
+         (2, "h2", 2 if status == "result" else None, 4.0, 0),
+         (3, "h3", 3 if status == "result" else None, 8.0, 0)],
+    )
+    for pno, agf, gl in ((1, 60.0, 2.0), (2, 25.0, 4.0), (3, 15.0, 8.0)):
+        _add_snap(main, "2026-03-01_Adana_1", pno, "2026-03-01T11:55:00", agf, gl)
+    main.close()
+
+    state = sqlite3.connect(str(state_path))
+    state.execute(PREDICTIONS_V5_SQL)
+    vb.ensure_schema(state)
+    for mv, probs in pred_by_model.items():
+        for pno, p_win in enumerate(probs, start=1):
+            state.execute(
+                "INSERT INTO predictions_v5 (race_id, prog_no, model_version, created_at, minutes_to_post, "
+                "p_win, agf_used, s_cov, g_cov) VALUES (?,?,?,?,?,?,?,?,?)",
+                ("2026-03-01_Adana_1", pno, mv, "2026-03-01T11:55:00", 5.0, p_win, None, 1.0, 1.0),
+            )
+    state.commit()
+    state.close()
+    return main_path, state_path
+
+
+def test_place_a_places_all_four_models_with_distinct_picks(tmp_path):
+    from types import SimpleNamespace
+
+    main_path, state_path = _write_multi_model_fixture(
+        tmp_path,
+        {
+            "v7_tcjp": (0.60, 0.25, 0.15),
+            "v8_an": (0.60, 0.25, 0.15),
+            "v9_kssb": (0.15, 0.65, 0.20),
+            "v10_hlb": (0.15, 0.65, 0.20),
+        },
+    )
+    vb.cmd_place_a(SimpleNamespace(date="2026-03-01", main_db=str(main_path), state_db=str(state_path)))
+
+    state = sqlite3.connect(str(state_path))
+    tracks = {r[0] for r in state.execute("SELECT DISTINCT track FROM vb_bets").fetchall()}
+    assert tracks == {"A_kapanis_v7", "A_kapanis_v8", "A_kapanis_v9", "A_kapanis_v10"}
+
+    mehmet_picks = {
+        r[0]: json.loads(r[1])
+        for r in state.execute(
+            "SELECT track, combo FROM vb_bets WHERE persona = 'Mantıklı Mehmet'"
+        ).fetchall()
+    }
+    assert mehmet_picks["A_kapanis_v7"] == [1]
+    assert mehmet_picks["A_kapanis_v8"] == [1]
+    assert mehmet_picks["A_kapanis_v9"] == [2]
+    assert mehmet_picks["A_kapanis_v10"] == [2]
+
+
+def test_place_a_skips_missing_models_without_phantom_bets(tmp_path, capsys):
+    from types import SimpleNamespace
+
+    main_path, state_path = _write_multi_model_fixture(
+        tmp_path,
+        {
+            "v8_an": (0.60, 0.25, 0.15),
+            "v10_hlb": (0.15, 0.65, 0.20),
+        },
+    )
+    vb.cmd_place_a(SimpleNamespace(date="2026-03-01", main_db=str(main_path), state_db=str(state_path)))
+    out = capsys.readouterr().out
+    assert "v7_tcjp tahmini yok, atlandı" in out
+    assert "v9_kssb tahmini yok, atlandı" in out
+
+    state = sqlite3.connect(str(state_path))
+    counts = dict(state.execute("SELECT track, COUNT(*) FROM vb_bets GROUP BY track").fetchall())
+    assert counts.get("A_kapanis_v7", 0) == 0
+    assert counts.get("A_kapanis_v9", 0) == 0
+    assert counts.get("A_kapanis_v8", 0) > 0
+    assert counts.get("A_kapanis_v10", 0) > 0
+
+
+def test_settle_isolates_sequential_replay_across_all_four_track_a_models(tmp_path):
+    from types import SimpleNamespace
+
+    main_path = tmp_path / "main.db"
+    state_path = tmp_path / "state.db"
+    main = sqlite3.connect(str(main_path))
+    main.executescript(
+        """
+        CREATE TABLE races (race_id TEXT PRIMARY KEY, date TEXT, city TEXT, race_no INT,
+                             post_time TEXT, status TEXT);
+        CREATE TABLE runners (race_id TEXT, prog_no INT, horse_key TEXT, finish INT, ganyan REAL,
+                              scratched INT DEFAULT 0);
+        CREATE TABLE agf_snapshots (race_id TEXT, prog_no INT, captured_at TEXT, agf_pct REAL, ganyan_live REAL);
+        CREATE TABLE bets (race_id TEXT, bet TEXT, combo TEXT, payout REAL);
+        CREATE TABLE altili (date TEXT, city TEXT, which INT, start_race INT, end_race INT,
+                              legs TEXT, payout REAL, PRIMARY KEY(date, city, which));
+        """
+    )
+    _add_race(main, "2026-03-01_Adana_1", "2026-03-01", "Adana", 1, "12:00", "result",
+              [(1, "h1a", 1, 4.0, 0), (2, "h1b", 2, 6.0, 0)])
+    _add_race(main, "2026-03-01_Adana_2", "2026-03-01", "Adana", 2, "12:30", "result",
+              [(1, "h2a", 2, 4.0, 0), (2, "h2b", 1, 5.0, 0)])
+    main.close()
+
+    state = sqlite3.connect(str(state_path))
+    vb.ensure_schema(state)
+    # v7: Bitik Bilal 1. koşuda kaybeder ([2]) -> 2. koşu 100 TL olmalı
+    # v8: Bitik Bilal 1. koşuda kazanır ([1]) -> 2. koşu 50 TL kalmalı
+    # v9/v10: 1. koşuda kaybeder ([2]), Stratejik Selin bağımsız Kelly hesabıyla oynar
+    rows = [
+        ("A_kapanis_v7", "Bitik Bilal", "2026-03-01_Adana_1", "[2]", None, None),
+        ("A_kapanis_v7", "Bitik Bilal", "2026-03-01_Adana_2", "[1]", None, None),
+        ("A_kapanis_v8", "Bitik Bilal", "2026-03-01_Adana_1", "[1]", None, None),
+        ("A_kapanis_v8", "Bitik Bilal", "2026-03-01_Adana_2", "[1]", None, None),
+        ("A_kapanis_v9", "Stratejik Selin", "2026-03-01_Adana_1", "[1]", 0.4, 0.2),
+        ("A_kapanis_v10", "Stratejik Selin", "2026-03-01_Adana_1", "[2]", 0.1, 0.2),
+    ]
+    for track, persona, rid, combo, pm, pa in rows:
+        state.execute(
+            "INSERT INTO vb_bets (track, persona, race_id, bet_type, combo, stake_tl, p_model, p_agf, placed_at) "
+            "VALUES (?, ?, ?, 'ganyan', ?, 50.0, ?, ?, 't0')",
+            (track, persona, rid, combo, pm, pa),
+        )
+    state.commit()
+    state.close()
+
+    vb.cmd_settle(SimpleNamespace(main_db=str(main_path), state_db=str(state_path)))
+
+    state = sqlite3.connect(str(state_path))
+    bitik_r2 = dict(
+        state.execute(
+            "SELECT track, stake_tl FROM vb_bets WHERE persona='Bitik Bilal' AND race_id='2026-03-01_Adana_2'"
+        ).fetchall()
+    )
+    assert bitik_r2["A_kapanis_v7"] == pytest.approx(100.0)
+    assert bitik_r2["A_kapanis_v8"] == pytest.approx(50.0)
+
+    selin_v9 = state.execute(
+        "SELECT settled, win, stake_tl FROM vb_bets WHERE track='A_kapanis_v9' AND persona='Stratejik Selin'"
+    ).fetchone()
+    selin_v10 = state.execute(
+        "SELECT settled, win, stake_tl FROM vb_bets WHERE track='A_kapanis_v10' AND persona='Stratejik Selin'"
+    ).fetchone()
+    assert selin_v9 == (1, 1, pytest.approx(200.0))
+    assert selin_v10 == (1, None, pytest.approx(0.0))
+
+
+def test_report_includes_model_summary_and_all_five_tracks(tmp_path):
+    from types import SimpleNamespace
+
+    state_path = tmp_path / "state.db"
+    out_md = tmp_path / "VIRTUAL_BAYI.md"
+    state = sqlite3.connect(str(state_path))
+    vb.ensure_schema(state)
+    for idx, (track, _mv, _label, _short) in enumerate(vb.ALL_TRACKS):
+        state.execute(
+            "INSERT INTO vb_bets (track, persona, race_id, bet_type, combo, stake_tl, placed_at, settled, win, payout_tl) "
+            "VALUES (?, 'Mantıklı Mehmet', ?, 'ganyan', '[1]', 50.0, 't0', 1, 1, ?)",
+            (track, f"r{idx}", 100.0 + idx * 50.0),
+        )
+    state.commit()
+    state.close()
+
+    vb.cmd_report(SimpleNamespace(state_db=str(state_path), out=str(out_md)))
+    md = out_md.read_text(encoding="utf-8")
+    assert "## Model Bazlı Kasa Özeti (TL — sonuçlanan bahis)" in md
+    assert "| Kumarbaz | A-v7 | A-v8 | A-v9 | A-v10 | B-sabah |" in md
+    for _track, _mv, label, _short in vb.ALL_TRACKS:
+        assert f"## {label}" in md
+    assert "| Mantıklı Mehmet | 10,050 (1) | 10,100 (1) | 10,150 (1) | 10,200 (1) | 10,250 (1) |" in md
