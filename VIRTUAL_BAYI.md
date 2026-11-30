@@ -27,81 +27,81 @@
 
 | Kumarbaz | Kasa (TL) | Sonuçlanan | İsabet | Bekleyen | Boş (oynanmamış) |
 |---|---:|---:|---:|---:|---:|
-| Temkinli Tarık | 10,000 | 0 | — | 0 | 0 |
-| Cesur Cemal | 10,000 | 0 | — | 0 | 0 |
-| Bitik Bilal | 10,000 | 0 | — | 0 | 0 |
-| Mantıklı Mehmet | 10,000 | 0 | — | 0 | 0 |
+| Temkinli Tarık | 10,000 | 0 | — | 4 | 0 |
+| Cesur Cemal | 10,000 | 0 | — | 4 | 0 |
+| Bitik Bilal | 10,000 | 0 | — | 6 | 0 |
+| Mantıklı Mehmet | 10,000 | 0 | — | 4 | 0 |
 | Değerci Deniz | 10,000 | 0 | — | 0 | 0 |
 | Stratejik Selin | 10,000 | 0 | — | 0 | 0 |
-| Plase Pınar | 10,000 | 0 | — | 0 | 0 |
+| Plase Pınar | 10,000 | 0 | — | 4 | 0 |
 | Dengeli Derya | 10,000 | 0 | — | 0 | 0 |
-| İkili İlhan | 10,000 | 0 | — | 0 | 0 |
-| Sıralı Sibel | 10,000 | 0 | — | 0 | 0 |
-| Üçlü Ümit | 10,000 | 0 | — | 0 | 0 |
-| Çifte Çağla | 10,000 | 0 | — | 0 | 0 |
-| Rastgele Remzi | 10,000 | 0 | — | 0 | 0 |
-| Altılı Ayşe | 10,000 | 0 | — | 0 | 0 |
-| Kuponcu Kemal | 10,000 | 0 | — | 0 | 0 |
+| İkili İlhan | 10,000 | 0 | — | 4 | 0 |
+| Sıralı Sibel | 10,000 | 0 | — | 4 | 0 |
+| Üçlü Ümit | 10,000 | 0 | — | 4 | 0 |
+| Çifte Çağla | 10,000 | 0 | — | 4 | 0 |
+| Rastgele Remzi | 10,000 | 0 | — | 4 | 0 |
+| Altılı Ayşe | 10,000 | 0 | — | 1 | 0 |
+| Kuponcu Kemal | 10,000 | 0 | — | 1 | 0 |
 
 ## Track A-v8 (kapanış + v8_an)
 
 | Kumarbaz | Kasa (TL) | Sonuçlanan | İsabet | Bekleyen | Boş (oynanmamış) |
 |---|---:|---:|---:|---:|---:|
-| Temkinli Tarık | 10,000 | 0 | — | 0 | 0 |
-| Cesur Cemal | 10,000 | 0 | — | 0 | 0 |
-| Bitik Bilal | 10,000 | 0 | — | 0 | 0 |
-| Mantıklı Mehmet | 10,000 | 0 | — | 0 | 0 |
+| Temkinli Tarık | 10,000 | 0 | — | 4 | 0 |
+| Cesur Cemal | 10,000 | 0 | — | 4 | 0 |
+| Bitik Bilal | 10,000 | 0 | — | 6 | 0 |
+| Mantıklı Mehmet | 10,000 | 0 | — | 4 | 0 |
 | Değerci Deniz | 10,000 | 0 | — | 0 | 0 |
 | Stratejik Selin | 10,000 | 0 | — | 0 | 0 |
-| Plase Pınar | 10,000 | 0 | — | 0 | 0 |
+| Plase Pınar | 10,000 | 0 | — | 4 | 0 |
 | Dengeli Derya | 10,000 | 0 | — | 0 | 0 |
-| İkili İlhan | 10,000 | 0 | — | 0 | 0 |
-| Sıralı Sibel | 10,000 | 0 | — | 0 | 0 |
-| Üçlü Ümit | 10,000 | 0 | — | 0 | 0 |
-| Çifte Çağla | 10,000 | 0 | — | 0 | 0 |
-| Rastgele Remzi | 10,000 | 0 | — | 0 | 0 |
-| Altılı Ayşe | 10,000 | 0 | — | 0 | 0 |
-| Kuponcu Kemal | 10,000 | 0 | — | 0 | 0 |
+| İkili İlhan | 10,000 | 0 | — | 4 | 0 |
+| Sıralı Sibel | 10,000 | 0 | — | 4 | 0 |
+| Üçlü Ümit | 10,000 | 0 | — | 4 | 0 |
+| Çifte Çağla | 10,000 | 0 | — | 4 | 0 |
+| Rastgele Remzi | 10,000 | 0 | — | 4 | 0 |
+| Altılı Ayşe | 10,000 | 0 | — | 1 | 0 |
+| Kuponcu Kemal | 10,000 | 0 | — | 1 | 0 |
 
 ## Track A-v9 (kapanış + v9_kssb)
 
 | Kumarbaz | Kasa (TL) | Sonuçlanan | İsabet | Bekleyen | Boş (oynanmamış) |
 |---|---:|---:|---:|---:|---:|
-| Temkinli Tarık | 10,000 | 0 | — | 0 | 0 |
-| Cesur Cemal | 10,000 | 0 | — | 0 | 0 |
-| Bitik Bilal | 10,000 | 0 | — | 0 | 0 |
-| Mantıklı Mehmet | 10,000 | 0 | — | 0 | 0 |
-| Değerci Deniz | 10,000 | 0 | — | 0 | 0 |
-| Stratejik Selin | 10,000 | 0 | — | 0 | 0 |
-| Plase Pınar | 10,000 | 0 | — | 0 | 0 |
-| Dengeli Derya | 10,000 | 0 | — | 0 | 0 |
-| İkili İlhan | 10,000 | 0 | — | 0 | 0 |
-| Sıralı Sibel | 10,000 | 0 | — | 0 | 0 |
-| Üçlü Ümit | 10,000 | 0 | — | 0 | 0 |
-| Çifte Çağla | 10,000 | 0 | — | 0 | 0 |
-| Rastgele Remzi | 10,000 | 0 | — | 0 | 0 |
-| Altılı Ayşe | 10,000 | 0 | — | 0 | 0 |
-| Kuponcu Kemal | 10,000 | 0 | — | 0 | 0 |
+| Temkinli Tarık | 10,000 | 0 | — | 4 | 0 |
+| Cesur Cemal | 10,000 | 0 | — | 4 | 0 |
+| Bitik Bilal | 10,000 | 0 | — | 6 | 0 |
+| Mantıklı Mehmet | 10,000 | 0 | — | 4 | 0 |
+| Değerci Deniz | 10,000 | 0 | — | 1 | 0 |
+| Stratejik Selin | 10,000 | 0 | — | 1 | 0 |
+| Plase Pınar | 10,000 | 0 | — | 4 | 0 |
+| Dengeli Derya | 10,000 | 0 | — | 1 | 0 |
+| İkili İlhan | 10,000 | 0 | — | 4 | 0 |
+| Sıralı Sibel | 10,000 | 0 | — | 4 | 0 |
+| Üçlü Ümit | 10,000 | 0 | — | 4 | 0 |
+| Çifte Çağla | 10,000 | 0 | — | 4 | 0 |
+| Rastgele Remzi | 10,000 | 0 | — | 4 | 0 |
+| Altılı Ayşe | 10,000 | 0 | — | 1 | 0 |
+| Kuponcu Kemal | 10,000 | 0 | — | 1 | 0 |
 
 ## Track A-v10 (kapanış + v10_hlb)
 
 | Kumarbaz | Kasa (TL) | Sonuçlanan | İsabet | Bekleyen | Boş (oynanmamış) |
 |---|---:|---:|---:|---:|---:|
-| Temkinli Tarık | 10,032 | 4 | 75.0% | 0 | 0 |
-| Cesur Cemal | 9,800 | 4 | 0.0% | 0 | 0 |
-| Bitik Bilal | 10,072 | 6 | 50.0% | 0 | 0 |
-| Mantıklı Mehmet | 10,145 | 8 | 75.0% | 0 | 0 |
+| Temkinli Tarık | 10,032 | 4 | 75.0% | 4 | 0 |
+| Cesur Cemal | 9,800 | 4 | 0.0% | 4 | 0 |
+| Bitik Bilal | 10,072 | 6 | 50.0% | 6 | 0 |
+| Mantıklı Mehmet | 10,145 | 8 | 75.0% | 4 | 0 |
 | Değerci Deniz | 9,900 | 2 | 0.0% | 0 | 0 |
 | Stratejik Selin | 9,908 | 1 | 0.0% | 0 | 0 |
-| Plase Pınar | 9,960 | 4 | 75.0% | 0 | 4 |
+| Plase Pınar | 9,960 | 4 | 75.0% | 4 | 4 |
 | Dengeli Derya | 9,950 | 1 | 0.0% | 0 | 1 |
-| İkili İlhan | 9,780 | 8 | 12.5% | 0 | 0 |
-| Sıralı Sibel | 9,905 | 8 | 12.5% | 0 | 0 |
-| Üçlü Ümit | 9,743 | 7 | 14.3% | 0 | 1 |
-| Çifte Çağla | 9,990 | 8 | 25.0% | 0 | 0 |
-| Rastgele Remzi | 10,675 | 8 | 25.0% | 0 | 0 |
-| Altılı Ayşe | 9,820 | 1 | 0.0% | 0 | 0 |
-| Kuponcu Kemal | 9,820 | 1 | 0.0% | 0 | 0 |
+| İkili İlhan | 9,780 | 8 | 12.5% | 4 | 0 |
+| Sıralı Sibel | 9,905 | 8 | 12.5% | 4 | 0 |
+| Üçlü Ümit | 9,743 | 7 | 14.3% | 4 | 1 |
+| Çifte Çağla | 9,990 | 8 | 25.0% | 4 | 0 |
+| Rastgele Remzi | 10,675 | 8 | 25.0% | 4 | 0 |
+| Altılı Ayşe | 9,820 | 1 | 0.0% | 1 | 0 |
+| Kuponcu Kemal | 9,820 | 1 | 0.0% | 1 | 0 |
 
 ## Track B (sabah + fund_06)
 
