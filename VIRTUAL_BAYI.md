@@ -27,81 +27,81 @@
 
 | Kumarbaz | Kasa (TL) | Sonuçlanan | İsabet | Bekleyen | Boş (oynanmamış) |
 |---|---:|---:|---:|---:|---:|
-| Temkinli Tarık | 9,948 | 8 | 50.0% | 0 | 0 |
-| Cesur Cemal | 9,600 | 8 | 0.0% | 0 | 0 |
-| Bitik Bilal | 10,070 | 12 | 16.7% | 0 | 0 |
-| Mantıklı Mehmet | 9,770 | 8 | 25.0% | 0 | 0 |
-| Değerci Deniz | 10,000 | 0 | — | 0 | 0 |
-| Stratejik Selin | 10,000 | 0 | — | 0 | 0 |
-| Plase Pınar | 9,935 | 4 | 50.0% | 0 | 4 |
-| Dengeli Derya | 10,000 | 0 | — | 0 | 0 |
-| İkili İlhan | 9,908 | 7 | 14.3% | 0 | 1 |
-| Sıralı Sibel | 10,080 | 8 | 12.5% | 0 | 0 |
-| Üçlü Ümit | 9,834 | 6 | 16.7% | 0 | 2 |
-| Çifte Çağla | 9,832 | 8 | 12.5% | 0 | 0 |
-| Rastgele Remzi | 10,032 | 8 | 12.5% | 0 | 0 |
-| Altılı Ayşe | 9,612 | 2 | 0.0% | 0 | 0 |
-| Kuponcu Kemal | 9,632 | 2 | 0.0% | 0 | 0 |
+| Temkinli Tarık | 9,948 | 8 | 50.0% | 4 | 0 |
+| Cesur Cemal | 9,600 | 8 | 0.0% | 4 | 0 |
+| Bitik Bilal | 10,070 | 12 | 16.7% | 6 | 0 |
+| Mantıklı Mehmet | 9,770 | 8 | 25.0% | 4 | 0 |
+| Değerci Deniz | 10,000 | 0 | — | 2 | 0 |
+| Stratejik Selin | 10,000 | 0 | — | 2 | 0 |
+| Plase Pınar | 9,935 | 4 | 50.0% | 4 | 4 |
+| Dengeli Derya | 10,000 | 0 | — | 2 | 0 |
+| İkili İlhan | 9,908 | 7 | 14.3% | 4 | 1 |
+| Sıralı Sibel | 10,080 | 8 | 12.5% | 4 | 0 |
+| Üçlü Ümit | 9,834 | 6 | 16.7% | 4 | 2 |
+| Çifte Çağla | 9,832 | 8 | 12.5% | 4 | 0 |
+| Rastgele Remzi | 10,032 | 8 | 12.5% | 4 | 0 |
+| Altılı Ayşe | 9,612 | 2 | 0.0% | 1 | 0 |
+| Kuponcu Kemal | 9,632 | 2 | 0.0% | 1 | 0 |
 
 ## Track A-v8 (kapanış + v8_an)
 
 | Kumarbaz | Kasa (TL) | Sonuçlanan | İsabet | Bekleyen | Boş (oynanmamış) |
 |---|---:|---:|---:|---:|---:|
-| Temkinli Tarık | 9,948 | 8 | 50.0% | 0 | 0 |
-| Cesur Cemal | 9,600 | 8 | 0.0% | 0 | 0 |
-| Bitik Bilal | 10,070 | 12 | 16.7% | 0 | 0 |
-| Mantıklı Mehmet | 9,770 | 8 | 25.0% | 0 | 0 |
-| Değerci Deniz | 10,465 | 1 | 100.0% | 0 | 0 |
-| Stratejik Selin | 10,316 | 1 | 100.0% | 0 | 0 |
-| Plase Pınar | 9,935 | 4 | 50.0% | 0 | 4 |
-| Dengeli Derya | 10,120 | 1 | 100.0% | 0 | 0 |
-| İkili İlhan | 9,908 | 7 | 14.3% | 0 | 1 |
-| Sıralı Sibel | 10,080 | 8 | 12.5% | 0 | 0 |
-| Üçlü Ümit | 9,834 | 6 | 16.7% | 0 | 2 |
-| Çifte Çağla | 10,095 | 8 | 25.0% | 0 | 0 |
-| Rastgele Remzi | 10,032 | 8 | 12.5% | 0 | 0 |
-| Altılı Ayşe | 9,612 | 2 | 0.0% | 0 | 0 |
-| Kuponcu Kemal | 9,632 | 2 | 0.0% | 0 | 0 |
+| Temkinli Tarık | 9,948 | 8 | 50.0% | 4 | 0 |
+| Cesur Cemal | 9,600 | 8 | 0.0% | 4 | 0 |
+| Bitik Bilal | 10,070 | 12 | 16.7% | 6 | 0 |
+| Mantıklı Mehmet | 9,770 | 8 | 25.0% | 4 | 0 |
+| Değerci Deniz | 10,465 | 1 | 100.0% | 2 | 0 |
+| Stratejik Selin | 10,316 | 1 | 100.0% | 2 | 0 |
+| Plase Pınar | 9,935 | 4 | 50.0% | 4 | 4 |
+| Dengeli Derya | 10,120 | 1 | 100.0% | 2 | 0 |
+| İkili İlhan | 9,908 | 7 | 14.3% | 4 | 1 |
+| Sıralı Sibel | 10,080 | 8 | 12.5% | 4 | 0 |
+| Üçlü Ümit | 9,834 | 6 | 16.7% | 4 | 2 |
+| Çifte Çağla | 10,095 | 8 | 25.0% | 4 | 0 |
+| Rastgele Remzi | 10,032 | 8 | 12.5% | 4 | 0 |
+| Altılı Ayşe | 9,612 | 2 | 0.0% | 1 | 0 |
+| Kuponcu Kemal | 9,632 | 2 | 0.0% | 1 | 0 |
 
 ## Track A-v9 (kapanış + v9_kssb)
 
 | Kumarbaz | Kasa (TL) | Sonuçlanan | İsabet | Bekleyen | Boş (oynanmamış) |
 |---|---:|---:|---:|---:|---:|
-| Temkinli Tarık | 9,948 | 8 | 50.0% | 0 | 0 |
-| Cesur Cemal | 9,600 | 8 | 0.0% | 0 | 0 |
-| Bitik Bilal | 10,070 | 12 | 16.7% | 0 | 0 |
-| Mantıklı Mehmet | 9,855 | 8 | 37.5% | 0 | 0 |
-| Değerci Deniz | 9,900 | 2 | 0.0% | 0 | 0 |
-| Stratejik Selin | 9,929 | 2 | 0.0% | 0 | 0 |
-| Plase Pınar | 9,955 | 5 | 60.0% | 0 | 3 |
-| Dengeli Derya | 9,950 | 1 | 0.0% | 0 | 1 |
-| İkili İlhan | 9,908 | 7 | 14.3% | 0 | 1 |
-| Sıralı Sibel | 10,080 | 8 | 12.5% | 0 | 0 |
-| Üçlü Ümit | 9,784 | 7 | 14.3% | 0 | 1 |
-| Çifte Çağla | 10,095 | 8 | 25.0% | 0 | 0 |
-| Rastgele Remzi | 10,032 | 8 | 12.5% | 0 | 0 |
-| Altılı Ayşe | 9,612 | 2 | 0.0% | 0 | 0 |
-| Kuponcu Kemal | 9,632 | 2 | 0.0% | 0 | 0 |
+| Temkinli Tarık | 9,948 | 8 | 50.0% | 4 | 0 |
+| Cesur Cemal | 9,600 | 8 | 0.0% | 4 | 0 |
+| Bitik Bilal | 10,070 | 12 | 16.7% | 6 | 0 |
+| Mantıklı Mehmet | 9,855 | 8 | 37.5% | 4 | 0 |
+| Değerci Deniz | 9,900 | 2 | 0.0% | 2 | 0 |
+| Stratejik Selin | 9,929 | 2 | 0.0% | 2 | 0 |
+| Plase Pınar | 9,955 | 5 | 60.0% | 4 | 3 |
+| Dengeli Derya | 9,950 | 1 | 0.0% | 2 | 1 |
+| İkili İlhan | 9,908 | 7 | 14.3% | 4 | 1 |
+| Sıralı Sibel | 10,080 | 8 | 12.5% | 4 | 0 |
+| Üçlü Ümit | 9,784 | 7 | 14.3% | 4 | 1 |
+| Çifte Çağla | 10,095 | 8 | 25.0% | 4 | 0 |
+| Rastgele Remzi | 10,032 | 8 | 12.5% | 4 | 0 |
+| Altılı Ayşe | 9,612 | 2 | 0.0% | 1 | 0 |
+| Kuponcu Kemal | 9,632 | 2 | 0.0% | 1 | 0 |
 
 ## Track A-v10 (kapanış + v10_hlb)
 
 | Kumarbaz | Kasa (TL) | Sonuçlanan | İsabet | Bekleyen | Boş (oynanmamış) |
 |---|---:|---:|---:|---:|---:|
-| Temkinli Tarık | 9,980 | 12 | 58.3% | 0 | 0 |
-| Cesur Cemal | 9,400 | 12 | 0.0% | 0 | 0 |
-| Bitik Bilal | 10,142 | 18 | 27.8% | 0 | 0 |
-| Mantıklı Mehmet | 10,000 | 16 | 56.2% | 0 | 0 |
-| Değerci Deniz | 9,800 | 4 | 0.0% | 0 | 0 |
-| Stratejik Selin | 9,836 | 3 | 0.0% | 0 | 0 |
-| Plase Pınar | 9,915 | 9 | 66.7% | 0 | 7 |
-| Dengeli Derya | 9,900 | 2 | 0.0% | 0 | 2 |
-| İkili İlhan | 9,688 | 15 | 13.3% | 0 | 1 |
-| Sıralı Sibel | 9,985 | 16 | 12.5% | 0 | 0 |
-| Üçlü Ümit | 9,527 | 14 | 14.3% | 0 | 2 |
-| Çifte Çağla | 10,085 | 16 | 25.0% | 0 | 0 |
-| Rastgele Remzi | 10,708 | 16 | 18.8% | 0 | 0 |
-| Altılı Ayşe | 9,440 | 3 | 0.0% | 0 | 0 |
-| Kuponcu Kemal | 9,452 | 3 | 0.0% | 0 | 0 |
+| Temkinli Tarık | 9,980 | 12 | 58.3% | 4 | 0 |
+| Cesur Cemal | 9,400 | 12 | 0.0% | 4 | 0 |
+| Bitik Bilal | 10,142 | 18 | 27.8% | 6 | 0 |
+| Mantıklı Mehmet | 10,000 | 16 | 56.2% | 4 | 0 |
+| Değerci Deniz | 9,800 | 4 | 0.0% | 2 | 0 |
+| Stratejik Selin | 9,836 | 3 | 0.0% | 2 | 0 |
+| Plase Pınar | 9,915 | 9 | 66.7% | 4 | 7 |
+| Dengeli Derya | 9,900 | 2 | 0.0% | 2 | 2 |
+| İkili İlhan | 9,688 | 15 | 13.3% | 4 | 1 |
+| Sıralı Sibel | 9,985 | 16 | 12.5% | 4 | 0 |
+| Üçlü Ümit | 9,527 | 14 | 14.3% | 4 | 2 |
+| Çifte Çağla | 10,085 | 16 | 25.0% | 4 | 0 |
+| Rastgele Remzi | 10,708 | 16 | 18.8% | 4 | 0 |
+| Altılı Ayşe | 9,440 | 3 | 0.0% | 1 | 0 |
+| Kuponcu Kemal | 9,452 | 3 | 0.0% | 1 | 0 |
 
 ## Track B (sabah + fund_06)
 
