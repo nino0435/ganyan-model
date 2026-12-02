@@ -971,3 +971,15 @@
 [virtual_bayi] place-a (A_kapanis_v9): 16 koşu, 47 yeni bahis
 [virtual_bayi] place-a (A_kapanis_v10): 16 koşu, 50 yeni bahis
 [virtual_bayi] place-a toplam: 188 yeni bahis
+[09:41:10] Günlük güncelleme başlıyor (2026-12-02)...
+[09:41:40] tjk güncellendi (2026-12-01 sonuç=16, 2026-12-02 koşu=17)
+[09:42:05] yenibeygir güncellendi (2026-11-30..2026-12-01: yeni_koşu=32, hız_dolu=371)
+[09:51:36] yenibeygir galop güncellendi (2026-11-26..2026-12-02: koşu=110 at=1204 galop=11916 (yeni=1453) eşleşmeyen_at=0 hata=0)
+[10:00:23] prewarm v7_tcjp: hazır (2026-12-02, satır=636811, 503.3s)
+[10:08:23] prewarm v8_an: hazır (2026-12-02, satır=636811, 479.5s)
+[10:17:12] prewarm v9_kssb: hazır (2026-12-02, satır=636811, 528.8s)
+[10:26:18] prewarm v10_hlb: hazır (2026-12-02, satır=636811, 546.0s)
+[virtual_bayi] settle: 234 bahis sonuçlandı, 16 boş (oynanmamış) sayıldı
+[virtual_bayi] sabah fund_06 çalıştırılıyor: /opt/hostedtoolcache/Python/3.14.10/x64/bin/python /home/runner/work/ganyan-model/ganyan-model/scripts/forward_v5.py --date 2026-12-02 --db data/ganyan.db --out state/vb_morning.db --models fund_06 --model-cache-dir data/forward_models --due-max-min 100000000 --once
+[10:33:27] fund_06: 17 koşu için 202 tahmin yazıldı [İstanbul 14:30 (mtp=243.6m, S=90%, G=100%), İstanbul 15:00 (mtp=273.6m, S=77%, G=77%), İstanbul 15:30 (mtp=303.6m, S=92%, G=92%), İstanbul 16:00 (mtp=333.6m, S=82%, G=100%), İstanbul 16:30 (mtp=363.6m, S=89%, G=100%), İstanbul 17:00 (mtp=393.6m, S=78%, G=78%), Şanlıurfa 17:15 (mtp=408.6m, S=93%, G=100%), İstanbul 17:30 (mtp=423.6m, S=75%, G=100%), Şanlıurfa 17:45 (mtp=438.6m, S=100%, G=91%), İstanbul 18:00 (mtp=453.6m, S=94%, G=100%), Şanlıurfa 18:30 (mtp=483.6m, S=79%, G=100%), Şanlıurfa 19:00 (mtp=513.6m, S=93%, G=100%), Şanlıurfa 19:30 (mtp=543.6m, S=87%, G=100%), Şanlıurfa 20:00 (mtp=573.6m, S=92%, G=100%), Şanlıurfa 20:30 (mtp=603.6m, S=90%, G=80%), Şanlıurfa 21:00 (mtp=633.6m, S=100%, G=100%), Şanlıurfa 21:30 (mtp=663.6m, S=100%, G=100%)]
+[virtual_bayi] place-b: 17 koşu, 62 yeni bahis (Track B)
