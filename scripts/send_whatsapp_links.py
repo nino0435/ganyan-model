@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+"""Sanal bayinin (run_virtual_bayi.py) gerçek günlük kupon önerilerinden tıklanabilir wa.me
+linki üretir. API anahtarı/hesap gerekmez — link açıldığında WhatsApp'ta mesaj kutusu hazır
+gelir, göndermeyi kullanıcı kendisi yapar.
+
+Kullanım:
+    python scripts/send_whatsapp_links.py --date 2026-12-02 905XXXXXXXXX [905YYYYYYYYY ...]
+"""
+import argparse
+import json
+import sqlite3
+import sys
+import urllib.parse
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO))
+
+from ganyan.kumarbaz_personas import BET  # noqa: E402
+
+
+def _races(main_conn, date_str):
+    rows = main_conn.execute(
+        "SELECT race_id, city, race_no, post_time FROM races WHERE date = ?", (date_str,)
+    ).fetchall()
+    return {rid: (city, race_no, post_time) for rid, city, race_no, post_time in rows}
+
+
+def _format_combo(bet_type, combo_raw):
+    combo = json.loads(combo_raw)
+    if bet_type == "altili":
+        legs = "\n".join(
+            f"    {i + 1}. ayak: {'-'.join(str(n) for n in sel)}"
+            for i, sel in enumerate(combo["selected"])
+        )
+        return legs
+    label = BET.get(bet_type, bet_type.upper())
+    nums = "-".join(str(n) for n in combo)
+    return f"{label}: {nums}"
+
+
+def build_messages(main_conn, state_conn, date_str, track):
+    rows = state_conn.execute(
+        "SELECT persona, race_id, bet_type, combo, stake_tl FROM vb_bets "
+        "WHERE track = ? AND (race_id LIKE ? OR race_id LIKE ?) ORDER BY persona",
+        (track, f"{date_str}%", f"%{date_str}%"),
+    ).fetchall()
+    races = _races(main_conn, date_str)
+
+    by_city = {}
+    altili_lines = []
+    for persona, race_id, bet_type, combo_raw, stake in rows:
+        first_rid = race_id.split("|")[0]
+        if bet_type == "altili":
+            city = races.get(first_rid, ("?", "?", "?"))[0]
+            altili_lines.append(
+                f"*{persona}* ({city}, {stake:.0f} TL):\n{_format_combo(bet_type, combo_raw)}"
+            )
+            continue
+        city, race_no, post_time = races.get(first_rid, ("?", "?", "?"))
+        if bet_type == "cifte" and "|" in race_id:
+            second_rid = race_id.split("|")[1]
+            race_no2 = races.get(second_rid, ("?", "?", "?"))[1]
+            combo = json.loads(combo_raw)
+            desc = f"ÇİFTE ({race_no}-{race_no2}. koşu): {combo[0]}-{combo[1]}"
+        else:
+            desc = _format_combo(bet_type, combo_raw)
+        by_city.setdefault(city, {}).setdefault((race_no, post_time), []).append(
+            f"{persona}: {desc}"
+        )
+
+    messages = []
+    for city, race_map in sorted(by_city.items()):
+        lines = [f"\U0001F40E *TJK Kupon Önerileri — {date_str} | {city.upper()}*",
+                 "_(sabah AGF + fund_06, kağıt üstü simülasyon — gerçek para değil)_", ""]
+        for (race_no, post_time), picks in sorted(race_map.items()):
+            lines.append(f"*{race_no}. Koşu ({post_time})*")
+            for p in picks:
+                lines.append(f"• {p}")
+            lines.append("")
+        lines.append(
+            "_Bilgilendirme: İstatistiksel simülasyondur, gerçek para içermez. "
+            "Resmi bahisler yalnızca TJK ve yetkili bayiler üzerinden oynanır._"
+        )
+        messages.append(("\n".join(lines), city))
+
+    if altili_lines:
+        text = "\n\n".join(
+            [f"\U0001F3C7 *Altılı Ganyan Önerileri — {date_str}*", ""] + altili_lines
+            + ["", "_Bilgilendirme: İstatistiksel simülasyondur, gerçek para içermez._"]
+        )
+        messages.append((text, "Altılı"))
+
+    return messages
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--main-db", default="data/ganyan.db")
+    ap.add_argument("--state-db", default="state/forward_v5.db")
+    ap.add_argument("--date", required=True)
+    ap.add_argument("--track", default="B_sabah_fund06")
+    ap.add_argument("phones", nargs="+", help="Alıcı numaraları, 90 ile başlayan, + olmadan")
+    args = ap.parse_args(argv)
+
+    main_conn = sqlite3.connect(args.main_db)
+    state_conn = sqlite3.connect(args.state_db)
+    messages = build_messages(main_conn, state_conn, args.date, args.track)
+
+    if not messages:
+        print(f"{args.date} / {args.track} için kayıtlı bahis bulunamadı.")
+        return 1
+
+    for text, label in messages:
+        encoded = urllib.parse.quote(text)
+        for phone in args.phones:
+            print(f"\n== {label} -> {phone} ==")
+            print(f"https://wa.me/{phone}?text={encoded}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
