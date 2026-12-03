@@ -84,7 +84,7 @@ def parse_bet_line(line, race_id, date, city, race_no):
 
     # Other standard bets (İKİLİ, SIRALI İKİLİ, ÜÇLÜ BAHİS, PLASE, PLASE İKİLİ, ÇİFTE, TABELA BAHİS, SIRALI 5 Lİ BAHİS)
     for m in re.finditer(
-        r"((?:\d+\.\s*)?ÇİFTE|SIRALI İKİLİ|PLASE İKİLİ|İKİLİ|ÜÇLÜ BAHİS|PLASE|SIRALI 5 Lİ BAHİS|TABELA BAHİS SIRASIZ|TABELA BAHİS)\(([0-9,/]+)\)\s*:([0-9.,]+)\s*TL",
+        r"((?:\d+\.\s*)?ÇİFTE|SIRALI İKİLİ|PLASE İKİLİ|İKİLİ|ÜÇLÜ BAHİS|(?<!'Lİ )PLASE|SIRALI 5 Lİ BAHİS|TABELA BAHİS SIRASIZ|TABELA BAHİS)\(([0-9,/]+)\)\s*:([0-9.,]+)\s*TL",
         line,
     ):
         pay = money_tl(m.group(3))
@@ -95,6 +95,12 @@ def parse_bet_line(line, race_id, date, city, race_no):
                 "combo": m.group(2),
                 "payout": pay,
             })
+
+    # 3'lü/4'lü/5'li/7'li ganyan ve 7'li plase: satır son ayağın koşusunda yazılı
+    for m in re.finditer(r"((?:[12]\. )?[3457]'L[İÜ] (?:GANYAN|PLASE))\(([0-9,/]+)\)\s*:([0-9.,]+)\s*TL", line):
+        pay = money_tl(m.group(3))
+        if pay is not None:
+            bets.append({"race_id": race_id, "bet": m.group(1), "combo": m.group(2), "payout": pay})
 
     return bets, altili
 

@@ -728,3 +728,67 @@ def test_place_live_tips_only_predicted_upcoming_races(tmp_path):
     assert wa.main(["--main-db", args.main_db, "--state-db", args.state_db, "--date", date, "--out", str(out)]) == 0
     text = out.read_text(encoding="utf-8")
     assert "Adana 2. koşu (14:00)" in text and "https://wa.me/?text=" in text
+
+
+def test_extra_bet_types_parse_place_settle_and_page(tmp_path):
+    """Diğer türler: program satırından ayaklar, B-v10 seçimi, ödeme satırı ayrıştırma, kasaya girmeme, sayfa."""
+    from ganyan.kumarbaz_extra import extra_picks, settle_extra
+    from ganyan.kumarbaz_personas import DayRace
+    from ganyan.parse_results import parse_bet_line
+
+    DATE = "2026-12-02"
+    foot = {1: "GANYAN;İKİLİ", 2: "7'Lİ PLASE;7'Lİ GANYAN;1. 3'LÜ GANYAN;GANYAN;İKİLİ;PLASE İKİLİ;SIRALI 5 Lİ BAHİS",
+            4: "5'Lİ GANYAN;GANYAN;İKİLİ", 5: "4'LÜ GANYAN;GANYAN;İKİLİ", 6: "2. 3'LÜ GANYAN;GANYAN;İKİLİ",
+            8: "[(6)A,(14)B,] eküridir.GANYAN;İKİLİ;TABELA BAHİS;TABELA BAHİS SIRASIZ;SABİT İKİLİ"}
+    text = "".join(f"{n}. Kosu : 1{n}.00;X\n{foot.get(n, 'GANYAN;İKİLİ')}\n" for n in range(1, 9))
+    (tmp_path / f"{DATE}_İstanbul.csv").write_text(text, encoding="utf-8")
+    p = [0.4, 0.25, 0.15, 0.1, 0.06, 0.04]
+    day = {f"{DATE}_İstanbul_{n}": DayRace(f"{DATE}_İstanbul_{n}", [1, 2, 3, 4, 5, 6], p, p, [2.0] * 6)
+           for n in range(1, 9)}
+    picks = extra_picks(tmp_path, DATE, day)
+    by = {(k.persona, k.combo["bet"]): k for k in picks}
+    assert len(picks) == 2 * 6 + 4 and all(k.w == 0.0 for k in picks)
+    seven = by[("Altılı Ayşe", "7'Lİ GANYAN")]
+    assert [r.rsplit("_", 1)[1] for r in seven.race_id.split("|")] == list("2345678")
+    assert seven.combo["combos"] <= 160
+    assert by[("Üçlü Ümit", "TABELA BAHİS")].combo["selected"] == [1, 2, 3, 4]
+
+    line = ("7'Lİ PLASE(1,2/1,2/1/1/1/1/1) :259,70 TL, 1. 3'LÜ GANYAN(1/1/1) :94,90 TL, PLASE(1) :1,05 TL, "
+            "7'Lİ GANYAN(1/1/1/1/1/1/9) :842.344,90 TL, PLASE İKİLİ(1/2) :13,40 TL, "
+            "TABELA BAHİS(2/1/3/4) :13.174,12 TL, TABELA BAHİS SIRASIZ(2/1/3/4) :160,57 TL")
+    last = f"{DATE}_İstanbul_8"
+    bets, _ = parse_bet_line(line, last, DATE, "İstanbul", 8)
+    assert [b["combo"] for b in bets if b["bet"] == "PLASE"] == ["1"]
+
+    main = sqlite3.connect(":memory:")
+    main.execute("CREATE TABLE races (race_id TEXT, status TEXT)")
+    main.execute("CREATE TABLE bets (race_id TEXT, bet TEXT, combo TEXT, payout REAL)")
+    main.execute("INSERT INTO races VALUES (?, 'result')", (last,))
+    main.executemany("INSERT INTO bets VALUES (:race_id, :bet, :combo, :payout)", bets)
+
+    def settle(persona, name):
+        k = by[(persona, name)]
+        return settle_extra(main, k.bet_type, "x|" + last, k.combo)
+
+    assert settle("Altılı Ayşe", "7'Lİ PLASE") == (True, 259.70)
+    assert settle("Altılı Ayşe", "7'Lİ GANYAN")[0] is False
+    assert settle("İkili İlhan", "PLASE İKİLİ") == (True, 13.40)
+    assert settle("Üçlü Ümit", "TABELA BAHİS")[0] is False
+    assert settle("Üçlü Ümit", "TABELA BAHİS SIRASIZ") == (True, 160.57)
+
+    state = sqlite3.connect(":memory:")
+    vb.ensure_schema(state)
+    assert vb._insert_picks(state, "B_sabah_v10", picks, f"{DATE}T10:00:00", replace=False) == len(picks)
+    state.execute("UPDATE vb_bets SET settled = 1, win = 1, payout_tl = 500")
+    assert vb._ledger(state, "B_sabah_v10", "Altılı Ayşe")["bank"] == vb.BANK0
+
+    main.execute("DROP TABLE races")
+    main.execute("CREATE TABLE races (race_id TEXT, city TEXT, race_no INT, post_time TEXT, date TEXT)")
+    for n, rid in enumerate(day, 1):
+        main.execute("INSERT INTO races VALUES (?, 'İstanbul', ?, '12:00', ?)", (rid, n, DATE))
+    from scripts import send_whatsapp_links as wl
+
+    page = "\n".join(t for t, _ in wl.build_messages(main, state, DATE, "B_sabah_v10"))
+    for name in ("3'LÜ GANYAN", "4'LÜ GANYAN", "5'Lİ GANYAN", "7'Lİ GANYAN", "7'Lİ PLASE", "PLASE İKİLİ",
+                 "SIRALI 5 Lİ BAHİS", "TABELA BAHİS SIRASIZ"):
+        assert name in page

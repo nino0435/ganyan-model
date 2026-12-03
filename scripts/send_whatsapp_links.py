@@ -17,6 +17,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
+from ganyan.kumarbaz_extra import EXTRA_TYPES, LABELS, MULTI_TYPES  # noqa: E402
 from ganyan.kumarbaz_personas import BET  # noqa: E402
 
 TRACK_SOURCE = {"B_sabah_v10": "sabah AGF + v10_hlb", "B_sabah_fund06": "sabah AGF + fund_06"}
@@ -37,8 +38,8 @@ def _format_combo(bet_type, combo_raw):
             for i, sel in enumerate(combo["selected"])
         )
         return legs
-    label = BET.get(bet_type, bet_type.upper())
-    nums = "-".join(str(n) for n in combo)
+    label = BET.get(bet_type) or LABELS.get(bet_type, bet_type.upper())
+    nums = "-".join(str(n) for n in (combo["selected"] if bet_type in EXTRA_TYPES else combo))
     return f"{label}: {nums}"
 
 
@@ -52,8 +53,18 @@ def build_messages(main_conn, state_conn, date_str, track):
 
     by_city = {}
     altili_lines = []
+    multi = {}          # şehir -> kumarbaz -> [(ilk ayak, satır)]
     for persona, race_id, bet_type, combo_raw, stake in rows:
         first_rid = race_id.split("|")[0]
+        if bet_type in MULTI_TYPES:
+            city, start, _ = races.get(first_rid, ("?", 0, "?"))
+            combo = json.loads(combo_raw)
+            legs = " / ".join("-".join(str(n) for n in sel) for sel in combo["selected"])
+            end = races.get(race_id.split("|")[-1], ("?", "?", "?"))[1]
+            multi.setdefault(city, {}).setdefault(persona, []).append(
+                (start, f"• {combo['bet']} ({start}-{end}. koşu, {combo['combos']} komb.): {legs}")
+            )
+            continue
         if bet_type == "altili":
             city = races.get(first_rid, ("?", "?", "?"))[0]
             altili_lines.append(
@@ -93,6 +104,13 @@ def build_messages(main_conn, state_conn, date_str, track):
             + ["", "_Bilgilendirme: İstatistiksel simülasyondur, gerçek para içermez._"]
         )
         messages.append((text, "Altılı"))
+
+    for city, by_persona in sorted(multi.items()):
+        lines = [f"\U0001F3AF *Çoklu Ganyan / Plase — {date_str} | {city.upper()}*",
+                 "_(ayaklar / ile ayrılır, kağıt üstü simülasyon — gerçek para değil)_"]
+        for persona, items in sorted(by_persona.items()):
+            lines += ["", f"*{persona}*"] + [line for _, line in sorted(items)]
+        messages.append(("\n".join(lines), f"Çoklu — {city}"))
 
     return messages
 

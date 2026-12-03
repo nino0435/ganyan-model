@@ -14,6 +14,9 @@ Yedi paralel iz:
   - Track C ("C_canli_v10"): koşular sürerken, v10 tahmini yeni yazılan her koşu için tekil bahis tavsiyesi
     (ganyan/plase/ikili/sıralı/üçlü; altılı ve çifte yok, Bitik günde ilk 6 koşu).
 
+Diğer türler (3'lü–7'li ganyan, 7'li plase, plase ikili, sıralı 5'li, tabela; ganyan/kumarbaz_extra.py) yalnız
+B-v10 izinde oynanır ve kasaya yazılmaz.
+
 Altılı Ayşe / Kuponcu Kemal: hangi 6 koşunun altılı olduğu artık TJK'nın PROGRAM CSV'sindeki
 "X. 6'LI GANYAN Bu koşudan başlar" satırından koşu öncesinde biliniyor (ganyan/parse_program.py,
 `altili` tablosuna legs/payout=NULL olarak önceden yazılır; sonuç geldiğinde aynı satır güncellenir).
@@ -41,6 +44,7 @@ from zoneinfo import ZoneInfo
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
+from ganyan.kumarbaz_extra import EXTRA_TYPES, LABELS, extra_picks, settle_extra  # noqa: E402
 from ganyan.kumarbaz_personas import (  # noqa: E402
     ALTILI_PERSONAS, BANK0, BASE, BET, MIN_BET, PERSONAS, UNIT,
     AltiliGroup, DayRace, combos_of, paid, parse_combo, stake_tl,
@@ -276,6 +280,13 @@ def cmd_place_b(args):
             for _name, _kind, fn, _bet_type in ALTILI_PERSONAS:
                 total += _insert_picks(state_conn, track, fn(groups, day_by_rid), now_iso, replace=False)
             print(f"[virtual_bayi] place-b ({track}): {len(day)} koşu, {total} yeni bahis")
+            if track == TRACK_B_V10[0]:
+                try:        # diğer bahis türlerindeki bir hata asıl kuponları durdurmasın
+                    n = _insert_picks(state_conn, track, extra_picks(args.prog_dir, args.date, day_by_rid),
+                                      now_iso, replace=False)
+                    print(f"[virtual_bayi] place-b ({track}): {n} diğer tür bahsi")
+                except Exception as exc:
+                    print(f"[virtual_bayi] UYARI: diğer bahis türleri yerleştirilemedi: {exc!r}")
     finally:
         main_conn.close()
         pred_conn.close()
@@ -434,6 +445,9 @@ def _settle_altili(main_conn, combo, stake):
 
 def _settle_one(main_conn, bet_type, race_id, combo, stake=None):
     """Tek bir bekleyen bahsi çöz: (win, payout_oran) ya da None (henüz sonuçlanmadı) ya da 'void'."""
+    if bet_type in EXTRA_TYPES:
+        return settle_extra(main_conn, bet_type, race_id, combo)
+
     if bet_type == "altili":
         return _settle_altili(main_conn, combo, stake)
 
@@ -543,7 +557,8 @@ def cmd_settle(args):
                 n_void += 1
                 continue
             win, odds_ret = res
-            payout = stake * odds_ret if win else 0.0
+            # diğer türlerde stake 0: payout_tl resmî ikramiyeyi tutar, kasaya girmez (_ledger saymaz)
+            payout = (odds_ret if bet_type in EXTRA_TYPES else stake * odds_ret) if win else 0.0
             state_conn.execute(
                 "UPDATE vb_bets SET settled = 1, win = ?, payout_tl = ? WHERE id = ?",
                 (int(win), payout, bet_id),
@@ -562,13 +577,13 @@ def cmd_settle(args):
 # ----------------------------------------------------------------------------- report
 def _ledger(conn, track, persona):
     rows = conn.execute(
-        """
+        f"""
         SELECT settled, win, stake_tl, payout_tl FROM vb_bets
-        WHERE track = ? AND persona = ?
+        WHERE track = ? AND persona = ? AND bet_type NOT IN ({",".join("?" * len(EXTRA_TYPES))})
           AND NOT (track LIKE 'A%' AND bet_type = 'altili' AND combo NOT LIKE '%"cutoff"%')
         ORDER BY placed_at, id
         """,
-        (track, persona),
+        (track, persona, *EXTRA_TYPES),
     ).fetchall()
     bank = BANK0
     n_settled = n_pending = n_void = n_hit = 0
@@ -637,6 +652,21 @@ def cmd_report(args):
                     f"| {name} | {led['bank']:,.0f} | {led['n_settled']} | {hit} | "
                     f"{led['n_pending']} | {led['n_void']} |"
                 )
+        extra = state_conn.execute(
+            f"""
+            SELECT bet_type, persona, SUM(settled AND win IS NOT NULL), SUM(COALESCE(win, 0)), SUM(NOT settled),
+                   SUM(COALESCE(payout_tl, 0))
+            FROM vb_bets WHERE bet_type IN ({",".join("?" * len(EXTRA_TYPES))})
+            GROUP BY bet_type, persona ORDER BY bet_type, persona
+            """,
+            EXTRA_TYPES,
+        ).fetchall()
+        if extra:
+            lines.append("\n## Diğer bahis türleri (Track B-v10; kasaya yazılmaz)\n")
+            lines.append("| Tür | Kumarbaz | Sonuçlanan | Tutan | Bekleyen | Tutanların resmî ikramiye toplamı (TL) |")
+            lines.append("|---|---|---:|---:|---:|---:|")
+            for bet_type, persona, done, hit, pending, dividend in extra:
+                lines.append(f"| {LABELS[bet_type]} | {persona} | {done} | {hit} | {pending} | {dividend:,.2f} |")
         out_path = Path(args.out)
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -655,6 +685,7 @@ def build_arg_parser():
     p.add_argument("--date", required=True)
     p.add_argument("--morning-db", default="state/vb_morning.db")
     p.add_argument("--model-cache-dir", default="data/forward_models")
+    p.add_argument("--prog-dir", default="data/raw/program", help="Günün program CSV'leri (diğer bahis türleri)")
     p.set_defaults(func=cmd_place_b)
 
     p = sub.add_parser("place-live", help="Yeni tahmin yazılan koşuların canlı tavsiyelerini kaydet")
