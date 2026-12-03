@@ -42,7 +42,7 @@ def program_offers(path):
             race_no = int(m.group(1))
             continue
         tokens = [t.strip() for t in re.sub(r"^.*eküridir\.", "", line).split(";")]
-        if race_no is not None and "İKİLİ" in tokens and not re.match(r"^\d+;", line):
+        if race_no is not None and "GANYAN" in tokens and not re.match(r"^\d+;", line):
             out[race_no] = tokens
     return out
 

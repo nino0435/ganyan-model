@@ -652,10 +652,13 @@ def test_place_b_places_both_morning_tracks(tmp_path, monkeypatch):
     cmds = []
     monkeypatch.setattr(vb.subprocess, "run", lambda cmd, **k: cmds.append(cmd))
 
+    (tmp_path / f"{date}_Adana.csv").write_text("1. Kosu : 14.00;X\nGANYAN;İKİLİ;PLASE İKİLİ\n", encoding="utf-8")
     vb.cmd_place_b(SimpleNamespace(date=date, state_db=str(tmp_path / "state.db"), main_db=str(tmp_path / "main.db"),
-                                   morning_db=str(tmp_path / "m.db"), model_cache_dir="x"))
+                                   morning_db=str(tmp_path / "m.db"), model_cache_dir="x", prog_dir=str(tmp_path)))
 
     assert "fund_06,v10_hlb" in cmds[0]
+    vb.cmd_report(SimpleNamespace(state_db=str(tmp_path / "state.db"), out=str(tmp_path / "r.md")))
+    assert "| PLASE İKİLİ | İkili İlhan |" in (tmp_path / "r.md").read_text(encoding="utf-8")
     state = sqlite3.connect(str(tmp_path / "state.db"))
     got = dict(state.execute("SELECT track, combo FROM vb_bets WHERE persona = 'Mantıklı Mehmet'"))
     assert got == {"B_sabah_fund06": "[1]", "B_sabah_v10": "[2]"}     # her iz kendi modelinin favorisini oynar
