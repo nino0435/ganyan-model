@@ -149,6 +149,11 @@ jobs:
 
           if [ "$INPUT_FORCE_UPDATE" = "true" ] || { [ "$LAST_UPD" != "$TODAY" ] && [ "$CUR_HM" -ge "0930" ]; }; then
             echo "[$(date '+%H:%M:%S')] Günlük güncelleme başlıyor (${TODAY})..." | tee -a state/forward_v5.log
+            # Güncelleme + model hazırlığı ~50 dk sürer; sayfadaki geri sayım beklemesin diye önce yalnız program
+            # çekilip koşu saatleri yayımlanır. --out yok: WhatsApp linkleri (KUPON.md) boş listeyle ezilmez.
+            python -u scripts/update_daily.py --date "$TODAY" --db data/ganyan.db | tee -a state/forward_v5.log || true
+            python scripts/send_whatsapp_links.py --main-db data/ganyan.db --state-db state/forward_v5.db --date "$TODAY" --json state/KUPON.json --fetch-program || true
+            push_state "v6 koşu saatleri ${TODAY}"
             python -u scripts/daily_v5_update.py --date "$TODAY" --db data/ganyan.db --galop-source yenibeygir | tee -a state/forward_v5.log || true
             python -u scripts/forward_v5.py --date "$TODAY" --db data/ganyan.db --model-cache-dir data/forward_models --models v7_tcjp,v8_an,v9_kssb,v10_hlb,fund_06 --prewarm-models | tee -a state/forward_v5.log || true
             python scripts/forward_v5_report.py --db data/ganyan.db --forward-db state/forward_v5.db --out state/FORWARD_V5.md || true
