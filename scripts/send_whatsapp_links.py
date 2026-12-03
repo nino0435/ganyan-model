@@ -220,15 +220,18 @@ def main(argv=None):
     state_conn = sqlite3.connect(args.state_db)
     messages = build_messages(main_conn, state_conn, args.date, args.track)
 
+    if args.out:
+        page = build_live_messages(main_conn, state_conn, args.date) + messages
+        Path(args.out).write_text(markdown(args.date, page), encoding="utf-8")
+        print(f"[whatsapp] yazıldı: {args.out} ({len(page)} mesaj)")
+
+    # web verisi en sonda: buradaki bir hata KUPON.md'yi engellemesin
     if args.json:
         data = page_data(main_conn, state_conn, args.date, track=args.track)
         Path(args.json).write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
         print(f"[whatsapp] yazıldı: {args.json} ({len(data['races'])} koşu)")
 
-    if args.out:
-        page = build_live_messages(main_conn, state_conn, args.date) + messages
-        Path(args.out).write_text(markdown(args.date, page), encoding="utf-8")
-        print(f"[whatsapp] yazıldı: {args.out} ({len(page)} mesaj)")
+    if args.out or args.json:
         return 0
 
     if not messages:
