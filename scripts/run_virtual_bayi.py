@@ -584,7 +584,9 @@ LIVE_RESULT_AFTER_MIN, LIVE_RESULT_GIVE_UP_MIN, LIVE_RESULT_GAP_S = 4, 90, 150
 
 def cmd_live_results(args, now=None):
     """Gün içi sonuç: başlama saatinden 4-90 dk geçmiş, sonucu yazılmamış koşusu olan şehrin TJK sonuç CSV'sini
-    (şehir başına en sık 150 sn'de bir) çeker, yalnız kazananı belli koşuları yazar ve bekleyen bahisleri kapatır.
+    (şehir başına en sık 150 sn'de bir) çeker, yalnız kazananı ve ikramiye satırı (GANYAN dahil) yazılmış koşuları
+    yazar ve bekleyen bahisleri kapatır. İkramiyesi henüz yazılmamış koşu settle edilseydi ganyan 0 TL'lik "tuttu",
+    diğer türler "oynanmadı" diye kalıcı kapanırdı.
 
     Kısmi dosyada kazananı olmayan koşu iptal sayılmaz (henüz koşulmamış olabilir); gerçek iptali akşamki tam
     güncelleme yazar. Tahminler etkilenmez: forward_v5 günün sonuç sütunlarını zaten maskeler.
@@ -614,7 +616,8 @@ def cmd_live_results(args, now=None):
             if st != 200 or not data:
                 continue
             parsed = parse_results_file(str(fn), date=args.date, city=city)
-            done = {r["race_id"] for r in parsed["races"] if r["status"] == "result"}
+            paid_ids = {b["race_id"] for b in parsed["bets"] if b["bet"] == "GANYAN"}
+            done = {r["race_id"] for r in parsed["races"] if r["status"] == "result" and r["race_id"] in paid_ids}
             known = {rid for (rid,) in main_conn.execute(
                 "SELECT race_id FROM races WHERE date = ? AND city = ? AND status = 'result'", (args.date, city))}
             if not done - known:

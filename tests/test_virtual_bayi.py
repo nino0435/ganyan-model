@@ -832,8 +832,8 @@ def test_web_page_json_has_post_times_live_tip_and_coupons(tmp_path):
 
 
 def test_live_results_write_only_decided_races_settle_and_mark_page(tmp_path, monkeypatch):
-    """Gün içi sonuç: yalnız kazananı belli koşu yazılır (kısmi dosyadaki kazanansız koşu iptal sayılmaz),
-    bahis kapanır, sayfa verisinde sonuç, tuttu ve ikramiye görünür."""
+    """Gün içi sonuç: yalnız kazananı ve ikramiyesi yazılmış koşu yazılır (kısmi dosyadaki kazanansız koşu iptal
+    sayılmaz), bahis kapanır, sayfa verisinde sonuç, tuttu ve ikramiye görünür."""
     import datetime as dt
     from types import SimpleNamespace
     from ganyan.db import init_db
@@ -875,6 +875,7 @@ def test_live_results_write_only_decided_races_settle_and_mark_page(tmp_path, mo
     calls = []
     monkeypatch.setattr(vb, "tjk_get", lambda url, **k: calls.append(url) or (200, b"x"))
     monkeypatch.setattr(vb, "parse_results_file", lambda path, date, city: parsed)
+    monkeypatch.setattr(vb, "LIVE_RESULT_GAP_S", 0)
     args = SimpleNamespace(date=date, main_db=str(tmp_path / "main.db"), state_db=str(tmp_path / "state.db"),
                            res_dir=str(tmp_path / "res"))
 
@@ -882,8 +883,10 @@ def test_live_results_write_only_decided_races_settle_and_mark_page(tmp_path, mo
         return dt.datetime.fromisoformat(f"{date}T{hm}:00+03:00")
 
     assert vb.cmd_live_results(args, now=at("13:02")) == 3 and not calls     # 1. koşu yeni başladı
-    assert vb.cmd_live_results(args, now=at("13:10")) == 0 and len(calls) == 1
-    assert vb.cmd_live_results(args, now=at("13:11")) == 3 and len(calls) == 1
+    assert vb.cmd_live_results(args, now=at("13:10")) == 3 and len(calls) == 1  # derece var, ikramiye henüz yok
+    parsed["bets"] = [{"race_id": f"{date}_Adana_1", "bet": "GANYAN", "combo": "1", "payout": 2.5}]
+    assert vb.cmd_live_results(args, now=at("13:12")) == 0 and len(calls) == 2
+    assert vb.cmd_live_results(args, now=at("13:13")) == 3 and len(calls) == 2
 
     main = sqlite3.connect(str(tmp_path / "main.db"))
     assert dict(main.execute("SELECT race_no, status FROM races")) == {1: "result", 2: "scheduled"}
