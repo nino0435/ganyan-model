@@ -625,3 +625,37 @@ def test_track_a_altili_uses_only_data_known_at_first_leg_post(tmp_path):
     assert all(leg[0] == 1 for leg in combo["selected"])      # 13:55 favorisi (1); sonradan favori olan 2 değil
     assert vb._ledger(state, "A_kapanis_v10", "Altılı Ayşe")["bank"] == pytest.approx(kp.BANK0)
     assert vb._ledger(state, "A_kapanis_v10", "Kuponcu Kemal")["n_pending"] == 1
+
+
+def test_place_b_places_both_morning_tracks(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from scripts.forward_v5 import PREDICTIONS_V5_SQL
+
+    date, rid = "2026-05-01", "2026-05-01_Adana_1"
+    main = sqlite3.connect(str(tmp_path / "main.db"))
+    _main_db().backup(main)
+    _add_race(main, rid, date, "Adana", 1, "14:00", "scheduled",
+              [(1, "h1", None, None, 0), (2, "h2", None, None, 0)])
+    _add_snap(main, rid, 1, f"{date}T09:40:00+03:00", 60.0, 2.0)
+    _add_snap(main, rid, 2, f"{date}T09:40:00+03:00", 40.0, 4.0)
+    main.close()
+    morning = sqlite3.connect(str(tmp_path / "m.db"))
+    morning.execute(PREDICTIONS_V5_SQL)
+    for model, fav in (("fund_06", 1), ("v10_hlb", 2)):
+        for pno in (1, 2):
+            morning.execute(
+                "INSERT INTO predictions_v5 (race_id, prog_no, model_version, created_at, p_win) VALUES (?,?,?,?,?)",
+                (rid, pno, model, f"{date}T09:41:00+03:00", 0.8 if pno == fav else 0.2),
+            )
+    morning.commit()
+    morning.close()
+    cmds = []
+    monkeypatch.setattr(vb.subprocess, "run", lambda cmd, **k: cmds.append(cmd))
+
+    vb.cmd_place_b(SimpleNamespace(date=date, state_db=str(tmp_path / "state.db"), main_db=str(tmp_path / "main.db"),
+                                   morning_db=str(tmp_path / "m.db"), model_cache_dir="x"))
+
+    assert "fund_06,v10_hlb" in cmds[0]
+    state = sqlite3.connect(str(tmp_path / "state.db"))
+    got = dict(state.execute("SELECT track, combo FROM vb_bets WHERE persona = 'Mantıklı Mehmet'"))
+    assert got == {"B_sabah_fund06": "[1]", "B_sabah_v10": "[2]"}     # her iz kendi modelinin favorisini oynar

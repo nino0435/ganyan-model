@@ -18,6 +18,8 @@ sys.path.insert(0, str(REPO))
 
 from ganyan.kumarbaz_personas import BET  # noqa: E402
 
+TRACK_SOURCE = {"B_sabah_v10": "sabah AGF + v10_hlb", "B_sabah_fund06": "sabah AGF + fund_06"}
+
 
 def _races(main_conn, date_str):
     rows = main_conn.execute(
@@ -72,7 +74,7 @@ def build_messages(main_conn, state_conn, date_str, track):
     messages = []
     for city, race_map in sorted(by_city.items()):
         lines = [f"\U0001F40E *TJK Kupon Önerileri — {date_str} | {city.upper()}*",
-                 "_(sabah AGF + fund_06, kağıt üstü simülasyon — gerçek para değil)_", ""]
+                 f"_({TRACK_SOURCE.get(track, track)}, kağıt üstü simülasyon — gerçek para değil)_", ""]
         for (race_no, post_time), picks in sorted(race_map.items()):
             lines.append(f"*{race_no}. Koşu ({post_time})*")
             for p in picks:
@@ -99,7 +101,7 @@ def main(argv=None):
     ap.add_argument("--main-db", default="data/ganyan.db")
     ap.add_argument("--state-db", default="state/forward_v5.db")
     ap.add_argument("--date", required=True)
-    ap.add_argument("--track", default="B_sabah_fund06")
+    ap.add_argument("--track", default="B_sabah_v10")
     ap.add_argument("phones", nargs="+", help="Alıcı numaraları, 90 ile başlayan, + olmadan")
     args = ap.parse_args(argv)
 

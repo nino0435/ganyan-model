@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Sanal ganyan bayisi — canlı veriyle 15 kumarbazı paper-trade eder (gerçek para yok).
 
-Beş paralel iz:
+Altı paralel iz:
   - Track A-v7/v8/v9/v10 ("A_kapanis_v7", "A_kapanis_v8", "A_kapanis_v9", "A_kapanis_v10"):
     kapanışa yakın AGF + ilgili canlı modelin (v7_tcjp, v8_an, v9_kssb, v10_hlb) due_max_min<=8dk
     penceresindeki predictions_v5 satırları kullanılır; ek model çağrısı yok. İstisna Altılı: kupon ilk
@@ -10,6 +10,7 @@ Beş paralel iz:
   - Track B ("B_sabah_fund06"): günün ilk AGF'si + fund_06 (forward_v5.py --due-max-min çok büyük
     verilerek ayrı bir çıktı db'sine (--out) tek seferlik, günün tüm koşuları için erken tahmin
     yazdırılır; bu, normal canlı akıştaki predictions_v5'i ETKİLEMEZ).
+  - Track B-v10 ("B_sabah_v10"): aynı sabah çalışması, v10_hlb ile (WhatsApp kuponunun varsayılan izi).
 
 Altılı Ayşe / Kuponcu Kemal: hangi 6 koşunun altılı olduğu artık TJK'nın PROGRAM CSV'sindeki
 "X. 6'LI GANYAN Bu koşudan başlar" satırından koşu öncesinde biliniyor (ganyan/parse_program.py,
@@ -66,7 +67,9 @@ TRACK_A_MODELS = (
     ("A_kapanis_v10", "v10_hlb", "Track A-v10 (kapanış + v10_hlb)", "A-v10"),
 )
 TRACK_B = ("B_sabah_fund06", "fund_06", "Track B (sabah + fund_06)", "B-sabah")
-ALL_TRACKS = TRACK_A_MODELS + (TRACK_B,)
+TRACK_B_V10 = ("B_sabah_v10", "v10_hlb", "Track B-v10 (sabah + v10_hlb)", "B-v10")
+MORNING_TRACKS = (TRACK_B, TRACK_B_V10)
+ALL_TRACKS = TRACK_A_MODELS + MORNING_TRACKS
 
 
 def ensure_schema(conn):
@@ -243,10 +246,10 @@ def cmd_place_b(args):
     cmd = [
         sys.executable, str(REPO / "scripts" / "forward_v5.py"),
         "--date", args.date, "--db", args.main_db, "--out", morning_db,
-        "--models", "fund_06", "--model-cache-dir", args.model_cache_dir,
+        "--models", ",".join(t[1] for t in MORNING_TRACKS), "--model-cache-dir", args.model_cache_dir,
         "--due-max-min", "100000000", "--once",
     ]
-    print(f"[virtual_bayi] sabah fund_06 çalıştırılıyor: {' '.join(cmd)}", flush=True)
+    print(f"[virtual_bayi] sabah tahmini çalıştırılıyor: {' '.join(cmd)}", flush=True)
     subprocess.run(cmd, check=False, cwd=str(REPO))
 
     main_conn = _open(args.main_db)
@@ -254,16 +257,17 @@ def cmd_place_b(args):
     state_conn = _open(args.state_db)
     ensure_schema(state_conn)
     try:
-        day = build_day(main_conn, pred_conn, args.date, "fund_06", snap_which="min")
-        day_by_rid = {r.rid: r for r in day}
         groups = _altili_groups(main_conn, args.date)
         now_iso = datetime.datetime.now().isoformat(timespec="seconds")
-        total = 0
-        for _name, _kind, fn, _bet_type in PERSONAS:
-            total += _insert_picks(state_conn, "B_sabah_fund06", fn(day), now_iso, replace=False)
-        for _name, _kind, fn, _bet_type in ALTILI_PERSONAS:
-            total += _insert_picks(state_conn, "B_sabah_fund06", fn(groups, day_by_rid), now_iso, replace=False)
-        print(f"[virtual_bayi] place-b: {len(day)} koşu, {total} yeni bahis (Track B)")
+        for track, model_version, _label, _short in MORNING_TRACKS:
+            day = build_day(main_conn, pred_conn, args.date, model_version, snap_which="min")
+            day_by_rid = {r.rid: r for r in day}
+            total = 0
+            for _name, _kind, fn, _bet_type in PERSONAS:
+                total += _insert_picks(state_conn, track, fn(day), now_iso, replace=False)
+            for _name, _kind, fn, _bet_type in ALTILI_PERSONAS:
+                total += _insert_picks(state_conn, track, fn(groups, day_by_rid), now_iso, replace=False)
+            print(f"[virtual_bayi] place-b ({track}): {len(day)} koşu, {total} yeni bahis")
     finally:
         main_conn.close()
         pred_conn.close()
@@ -542,9 +546,9 @@ def cmd_report(args):
     try:
         lines = ["# Sanal Bayi — Canlı Kumarbaz Defteri\n"]
         lines.append(
-            "> Gerçek para yok. 15 kumarbaz (`docs/KUMARBAZ_BULGULAR.md`), beş paralel izde: "
+            "> Gerçek para yok. 15 kumarbaz (`docs/KUMARBAZ_BULGULAR.md`), altı paralel izde: "
             "**Track A-v7/v8/v9/v10** kapanışa yakın AGF + ilgili canlı model (`v7_tcjp`, `v8_an`, `v9_kssb`, `v10_hlb`), "
-            "**Track B** sabah erken AGF + `fund_06`. "
+            "**Track B / B-v10** sabah erken AGF + `fund_06` / `v10_hlb` (B-v10 3 Aralık 2026'da eklendi). "
             "Kasa 10.000 TL; ganyan/plase/ikili/sıralı/üçlü/çifte bahis 50 TL, Altılı Ayşe/Kuponcu "
             "Kemal'in kupon maliyeti değişken (en çok 200 TL). Kurallar `ganyan/kumarbaz_personas.py`'de, "
             "geriye dönük simülasyonla birebir aynı. "
