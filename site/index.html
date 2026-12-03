@@ -5,13 +5,17 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <title>Günün Kuponları</title>
+<script>try { const t = localStorage.getItem("tema"); if (t) document.documentElement.dataset.theme = t; } catch (e) {}</script>
 <style>
-:root{--bg:#f4f5f2;--card:#fff;--ink:#17211b;--soft:#5d6b62;--line:#dfe3dd;--accent:#0f7a46;--live:#c62f2f;--warn:#fff4d6}
-@media (prefers-color-scheme:dark){:root{--bg:#0f1411;--card:#18201b;--ink:#e8eee9;--soft:#9aa89f;--line:#29342d;--accent:#4cc98a;--live:#ff6b6b;--warn:#3a3117}}
+:root{color-scheme:light;--bg:#f4f5f2;--card:#fff;--ink:#17211b;--soft:#5d6b62;--line:#dfe3dd;--accent:#0f7a46;--live:#c62f2f;--lose:#b5442f;--warn:#fff4d6}
+:root[data-theme=dark]{color-scheme:dark;--bg:#0f1411;--card:#18201b;--ink:#e8eee9;--soft:#9aa89f;--line:#29342d;--accent:#4cc98a;--live:#ff6b6b;--lose:#ff8f7a;--warn:#3a3117}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#0f1411;--card:#18201b;--ink:#e8eee9;--soft:#9aa89f;--line:#29342d;--accent:#4cc98a;--live:#ff6b6b;--lose:#ff8f7a;--warn:#3a3117}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,sans-serif}
 main{max-width:640px;margin:0 auto;padding:16px 14px 40px}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px}
 h1{font-size:20px;margin:0}
+#tema{width:40px;height:40px;flex:none;border-radius:50%;border:1px solid var(--line);background:var(--card);color:var(--ink);font-size:18px;line-height:1;cursor:pointer}
 .soft{color:var(--soft);font-size:13px}
 .banner{background:var(--warn);border-radius:10px;padding:10px 12px;margin-top:12px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:12px;margin-top:10px;overflow:hidden}
@@ -23,33 +27,57 @@ nav button[aria-selected=true]{background:var(--accent);border-color:var(--accen
 summary{display:flex;justify-content:space-between;gap:10px;padding:12px 14px;cursor:pointer;list-style:none}
 summary::-webkit-details-marker{display:none}
 .chip{font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--soft)}
+.chip.done{color:var(--accent);font-weight:600}
 .body{padding:0 14px 12px}
-.started{opacity:.5}
+.started summary{opacity:.6}
 .group{margin:8px 0 2px;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--soft)}
 .group.live{color:var(--live)}
 .bet{display:flex;justify-content:space-between;gap:12px;padding:5px 0;border-top:1px solid var(--line)}
-.bet b{font-weight:600;text-align:right;font-variant-numeric:tabular-nums}
+.pick{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:baseline;gap:2px 8px;text-align:right}
+.pick b{font-weight:600;font-variant-numeric:tabular-nums}
+.res{font-weight:700;white-space:nowrap;font-variant-numeric:tabular-nums}
+.res.win{color:var(--accent)}
+.res.lose{color:var(--lose)}
+.res.void{color:var(--soft);font-weight:400;font-size:13px}
 .coupon{padding:12px 14px}
-.legs{display:grid;grid-template-columns:auto 1fr;gap:3px 12px;margin-top:8px;font-variant-numeric:tabular-nums}
+.legs{display:grid;grid-template-columns:auto 1fr auto;gap:3px 12px;margin-top:8px;font-variant-numeric:tabular-nums}
+.outcome{margin-top:8px}
 footer{margin-top:22px}
 </style>
 </head>
 <body>
 <main>
-  <h1>Günün Kuponları</h1>
+  <header><h1>Günün Kuponları</h1><button id="tema" type="button" aria-label="Açık / koyu tema">🌙</button></header>
   <div class="soft" id="status">Yükleniyor…</div>
   <div id="app"></div>
-  <footer class="soft">Kağıt üstü simülasyondur, gerçek para içermez. Resmî bahisler yalnız TJK ve yetkili bayiler üzerinden oynanır.</footer>
+  <footer class="soft">✓ tutan bahis (yanında TJK'nın ilan ettiği ikramiye), ✗ tutmayan. Kağıt üstü simülasyondur, gerçek para içermez. Resmî bahisler yalnız TJK ve yetkili bayiler üzerinden oynanır.</footer>
 </main>
 <script>
 const API = "https://api.github.com/repos/nino0435/ganyan-model/contents/KUPON.json?ref=actions-state";
 const RAW = "https://raw.githubusercontent.com/nino0435/ganyan-model/actions-state/KUPON.json";
 const LOCAL = ["localhost", "127.0.0.1"].includes(location.hostname);
-const REFRESH_MS = 90000;   // girişsiz GitHub API sınırı saatte 60 istek
+const REFRESH_MS = 90000;   // girişsiz GitHub API sınırı saatte 60 istek (değişmeyen dosyanın 304'ü sayılmaz)
 let data = null, tab = "races", lastFetch = 0, drawnKey = "", failed = false;
 const open = new Set();
+const money = new Intl.NumberFormat("tr-TR", {minimumFractionDigits: 2, maximumFractionDigits: 2});
 
+// ---------------------------------------------------------------- tema
+const dark = matchMedia("(prefers-color-scheme: dark)");
+const themeBtn = document.getElementById("tema");
+const isDark = () => (document.documentElement.dataset.theme || (dark.matches ? "dark" : "light")) === "dark";
+const themeIcon = () => { themeBtn.textContent = isDark() ? "☀️" : "🌙"; };
+themeBtn.onclick = () => {
+  const t = isDark() ? "light" : "dark";
+  document.documentElement.dataset.theme = t;
+  try { localStorage.setItem("tema", t); } catch (e) {}
+  themeIcon();
+};
+dark.addEventListener("change", themeIcon);
+themeIcon();
+
+// ---------------------------------------------------------------- yardımcılar
 const today = () => new Intl.DateTimeFormat("en-CA", {timeZone: "Europe/Istanbul"}).format(new Date());
+const trDate = d => d.split("-").reverse().join(".");
 const startMs = post => post ? Date.parse(`${data.date}T${post}:00+03:00`) : NaN;
 const raceName = r => `${r.city} ${r.no}. koşu`;
 function left(ms) {
@@ -68,36 +96,65 @@ function timer(post, cls) {
   e.dataset.post = post || "";
   return e;
 }
+function mark(res, pay) {
+  if (res === "win") return el("span", "res win", pay == null ? "✓" : `✓ ${money.format(pay)} TL`);
+  if (res === "lose") return el("span", "res lose", "✗");
+  if (res === "void") return el("span", "res void", "sayılmadı");
+  return null;
+}
+
+// ---------------------------------------------------------------- koşu kartları
 function bets(title, list, cls) {
   if (!list.length) return [];
   return [el("div", "group " + cls, title),
-          ...list.map(b => el("div", "bet", el("span", "", b.persona), el("b", "", b.desc)))];
+          ...list.map(b => el("div", "bet", el("span", "", b.persona), el("span", "pick", el("b", "", b.desc), mark(b.res, b.pay))))];
 }
 function raceBody(r) {
   const parts = [...bets((r.star ? "⭐ " : "") + "Canlı tavsiye", r.live, "live"), ...bets("Sabah kuponu", r.morning, "")];
-  if (!r.live.length && startMs(r.post) > Date.now())
+  if ((r.result || []).length) parts.unshift(el("div", "soft", `Sonuç: ${r.result.join(" - ")}`));
+  else if (!r.live.length && startMs(r.post) > Date.now())
     parts.unshift(el("div", "soft", "Canlı tavsiye koşudan yaklaşık 7 dakika önce gelecek."));
   if (!parts.length) parts.push(el("div", "soft", "Bu koşu için kayıtlı bahis yok."));
   return parts;
 }
+function raceChip(r) {
+  if (!(r.result || []).length) return timer(r.post, "chip");
+  const decided = [...r.live, ...r.morning].filter(b => b.res === "win" || b.res === "lose");
+  const wins = decided.filter(b => b.res === "win").length;
+  return el("span", wins ? "chip done" : "chip", decided.length ? `${wins}/${decided.length} tuttu` : "bitti");
+}
 function raceCard(r) {
   const d = el("details", "card",
     el("summary", "", el("span", "", `${r.star ? "⭐ " : ""}${r.post || "--:--"} · ${raceName(r)}${r.live.length ? " 🔴" : ""}`),
-       timer(r.post, "chip")),
+       raceChip(r)),
     el("div", "body", ...raceBody(r)));
   d.dataset.start = r.post || "";
   d.open = open.has(r.id);
   d.addEventListener("toggle", () => d.open ? open.add(r.id) : open.delete(r.id));
   return d;
 }
+
+// ---------------------------------------------------------------- altılı / çoklu kuponlar
 function coupon(c, title) {
+  const hits = c.hits || [];
   const grid = el("div", "legs");
-  c.legs.forEach((sel, i) => grid.append(el("span", "soft", `${c.start + i}. koşu`), el("b", "", sel.join(" - "))));
+  c.legs.forEach((sel, i) => grid.append(
+    el("span", "soft", `${c.start + i}. koşu`), el("b", "", sel.join(" - ")),
+    hits[i] == null ? el("span", "") : el("span", hits[i] ? "res win" : "res lose", hits[i] ? "✓" : "✗")));
+  const decided = hits.filter(h => h != null), ok = decided.filter(Boolean).length;
+  const outcome =
+    c.res === "win" ? el("div", "outcome res win", `✓ Tuttu${c.pay != null ? ` · ikramiye ${money.format(c.pay)} TL` : ""}`)
+    : c.res === "lose" ? el("div", "outcome res lose", `✗ Tutmadı · ${ok}/${c.legs.length} ayak tuttu`)
+    : c.res === "void" ? el("div", "outcome soft", "Sayılmadı")
+    : decided.length ? el("div", "outcome soft", `${ok}/${decided.length} ayak tuttu, ${c.legs.length - decided.length} ayak kaldı`)
+    : null;
   const d = el("div", "card coupon", el("div", "", el("b", "", c.persona)),
-    el("div", "soft", `${c.city} · ${title} · ilk ayak ${c.post || "--:--"}`), grid);
+    el("div", "soft", `${c.city} · ${title} · ilk ayak ${c.post || "--:--"}`), grid, outcome);
   d.dataset.start = c.post || "";
   return d;
 }
+
+// ---------------------------------------------------------------- çizim
 const nextRace = () => data.races.find(r => startMs(r.post) > Date.now());
 
 function draw() {
@@ -105,15 +162,15 @@ function draw() {
   app.replaceChildren();
   if (!data) return;
   if (data.date !== today()) {
-    app.append(el("div", "banner", "Bugünün kuponları henüz hazır değil (genellikle 10:40 civarında gelir)."));
-    return;
+    app.append(el("div", "banner", `Bugünün kuponları henüz hazır değil (genellikle 10:40 civarında gelir). Aşağıda ${trDate(data.date)} günü ve sonuçları var.`));
+  } else {
+    const next = nextRace();
+    if (next)
+      app.append(el("section", "card hero", el("div", "soft", `Sıradaki koşu · ${next.post} · ${raceName(next)}`),
+        timer(next.post, "count"), ...raceBody(next)));
+    else
+      app.append(el("div", "banner", "Bugün başlayacak koşu kalmadı."));
   }
-  const next = nextRace();
-  if (next)
-    app.append(el("section", "card hero", el("div", "soft", `Sıradaki koşu · ${next.post} · ${raceName(next)}`),
-      timer(next.post, "count"), ...raceBody(next)));
-  else
-    app.append(el("div", "banner", "Bugünün koşuları başladı; yeni koşu yok."));
   const nav = el("nav");
   [["races", "Koşular"], ["altili", "Altılı"], ["multi", "Çoklu"]].forEach(([key, label]) => {
     const b = el("button", "", label);
@@ -136,14 +193,14 @@ function tick() {
   const now = Date.now();
   document.querySelectorAll("[data-post]").forEach(e => {
     const t = startMs(e.dataset.post);
-    e.textContent = isNaN(t) ? "" : t > now ? left(t - now) : "başladı";
+    e.textContent = isNaN(t) ? "" : t > now ? left(t - now) : "sonuç bekleniyor";
   });
   document.querySelectorAll("[data-start]").forEach(e => e.classList.toggle("started", startMs(e.dataset.start) <= now));
-  const g = data.generated_at;
   document.getElementById("status").textContent =
-    `${data.date.split("-").reverse().join(".")} · son güncelleme ${g.slice(11, 16)}` + (failed ? " · bağlantı sorunu, tekrar denenecek" : "");
+    `${trDate(data.date)} · son güncelleme ${data.generated_at.slice(11, 16)}` + (failed ? " · bağlantı sorunu, tekrar denenecek" : "");
 }
 
+// ---------------------------------------------------------------- veri
 async function get(url, headers) {
   const res = await fetch(url, {headers, cache: "no-cache"});
   if (!res.ok) throw new Error(res.status);

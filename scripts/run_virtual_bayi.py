@@ -26,6 +26,7 @@ Alt komutlar:
   place-live : v10 tahmini yeni yazılmış, henüz başlamamış koşular için canlı tavsiyeleri kaydet.
   place-a  : günün (zaten üretilmiş) v7/v8/v9/v10 kapanış tahminlerinden 4 Track A izinin bahislerini kaydet.
   settle   : sonuçlanmış koşuların bekleyen bahislerini gerçek ödemeyle kapat.
+  live-results : gün içinde biten koşuların TJK sonucunu çekip yaz ve settle et (sayfadaki tuttu/tutmadı).
   report   : state/VIRTUAL_BAYI.md yaz (üstte model bazlı özet, altta her iz x kumarbaz: kasa, bahis, isabet).
 
 Kumarbaz kuralları: docs/KUMARBAZ_BULGULAR.md.
@@ -37,6 +38,7 @@ import os
 import sqlite3
 import subprocess
 import sys
+import time
 import zlib
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -44,11 +46,14 @@ from zoneinfo import ZoneInfo
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
+from ganyan.db import upsert_results  # noqa: E402
 from ganyan.kumarbaz_extra import EXTRA_TYPES, LABELS, extra_picks, settle_extra  # noqa: E402
 from ganyan.kumarbaz_personas import (  # noqa: E402
     ALTILI_PERSONAS, BANK0, BASE, BET, MIN_BET, PERSONAS, UNIT,
     AltiliGroup, DayRace, combos_of, paid, parse_combo, stake_tl,
 )
+from ganyan.parse_results import parse_results_file  # noqa: E402
+from ganyan.tjk import get as tjk_get, results_csv_url  # noqa: E402
 
 VB_SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS vb_bets (
@@ -574,6 +579,62 @@ def cmd_settle(args):
         state_conn.close()
 
 
+LIVE_RESULT_AFTER_MIN, LIVE_RESULT_GIVE_UP_MIN, LIVE_RESULT_GAP_S = 4, 90, 150
+
+
+def cmd_live_results(args, now=None):
+    """Gün içi sonuç: başlama saatinden 4-90 dk geçmiş, sonucu yazılmamış koşusu olan şehrin TJK sonuç CSV'sini
+    (şehir başına en sık 150 sn'de bir) çeker, yalnız kazananı belli koşuları yazar ve bekleyen bahisleri kapatır.
+
+    Kısmi dosyada kazananı olmayan koşu iptal sayılmaz (henüz koşulmamış olabilir); gerçek iptali akşamki tam
+    güncelleme yazar. Tahminler etkilenmez: forward_v5 günün sonuç sütunlarını zaten maskeler.
+    Dönüş 0: yeni sonuç yazıldı (sayfa tazelenmeli), 3: yeni bir şey yok.
+    """
+    now = now or datetime.datetime.now(ZoneInfo("Europe/Istanbul"))
+    lo, hi = datetime.timedelta(minutes=LIVE_RESULT_AFTER_MIN), datetime.timedelta(minutes=LIVE_RESULT_GIVE_UP_MIN)
+    main_conn = _open(args.main_db)
+    fresh = 0
+    try:
+        due = sorted({
+            city
+            for city, post in main_conn.execute(
+                "SELECT city, post_time FROM races WHERE date = ? AND post_time IS NOT NULL "
+                "AND COALESCE(status, '') NOT IN ('result', 'cancelled')",
+                (args.date,),
+            )
+            if lo <= now - datetime.datetime.fromisoformat(f"{args.date}T{post}:00+03:00") <= hi
+        })
+        for city in due:
+            fn = Path(args.res_dir) / f"{args.date}_{city}.csv"
+            if fn.exists() and time.time() - fn.stat().st_mtime < LIVE_RESULT_GAP_S:
+                continue
+            fn.parent.mkdir(parents=True, exist_ok=True)
+            st, data = tjk_get(results_csv_url(args.date, city, cache_bust=int(time.time())), tries=1)
+            fn.write_bytes(data if st == 200 and data else b"")      # başarısız denemede de bekleme süresi işler
+            if st != 200 or not data:
+                continue
+            parsed = parse_results_file(str(fn), date=args.date, city=city)
+            done = {r["race_id"] for r in parsed["races"] if r["status"] == "result"}
+            known = {rid for (rid,) in main_conn.execute(
+                "SELECT race_id FROM races WHERE date = ? AND city = ? AND status = 'result'", (args.date, city))}
+            if not done - known:
+                continue
+            upsert_results(main_conn, {
+                "races": [r for r in parsed["races"] if r["race_id"] in done],
+                "runners": [x for x in parsed["runners"] if x["race_id"] in done],
+                "bets": [b for b in parsed["bets"] if b["race_id"] in done],
+                "altili": [a for a in parsed["altili"] if f"{args.date}_{city}_{a['end_race']}" in done],
+            })
+            fresh += len(done - known)
+    finally:
+        main_conn.close()
+    if not fresh:
+        return 3
+    print(f"[virtual_bayi] live-results: {fresh} koşunun sonucu yazıldı")
+    cmd_settle(args)
+    return 0
+
+
 # ----------------------------------------------------------------------------- report
 def _ledger(conn, track, persona):
     rows = conn.execute(
@@ -696,6 +757,11 @@ def build_arg_parser():
     p.add_argument("--date", required=True)
     p.set_defaults(func=cmd_place_a)
 
+    p = sub.add_parser("live-results", help="Gün içinde biten koşuların sonucunu çek ve settle et")
+    p.add_argument("--date", required=True)
+    p.add_argument("--res-dir", default="data/raw/results_live")
+    p.set_defaults(func=cmd_live_results)
+
     p = sub.add_parser("settle", help="Bekleyen bahisleri sonuçlanmış koşularla kapat")
     p.set_defaults(func=cmd_settle)
 
@@ -708,8 +774,7 @@ def build_arg_parser():
 def main(argv=None):
     ap = build_arg_parser()
     args = ap.parse_args(argv)
-    args.func(args)
-    return 0
+    return args.func(args) or 0
 
 
 if __name__ == "__main__":

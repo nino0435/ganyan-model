@@ -20,7 +20,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
 from ganyan.kumarbaz_extra import EXTRA_TYPES, LABELS, MULTI_TYPES  # noqa: E402
-from ganyan.kumarbaz_personas import BET  # noqa: E402
+from ganyan.kumarbaz_personas import BET, UNIT, combos_of  # noqa: E402
 
 TRACK_SOURCE = {"B_sabah_v10": "sabah AGF + v10_hlb", "B_sabah_fund06": "sabah AGF + fund_06"}
 
@@ -54,12 +54,33 @@ def _desc(races, race_id, bet_type, combo_raw):
     return f"ÇİFTE ({nos[0]}-{nos[1]}. koşu): {combo[0]}-{combo[1]}"
 
 
+def _shown_payout(bet_type, combo, stake, payout):
+    """Tutan bahiste TJK'nın ilan ettiği ikramiye (TL). Tek koşuluklarda payout_tl 50 TL'lik bahsin getirisidir
+    (üçlüde 6 sıraya bölünmüş), ilan edilen tutara geri çevrilir; altılı ve diğer türlerde zaten ilan edilen tutardır."""
+    if bet_type == "altili" or bet_type in EXTRA_TYPES:
+        return payout
+    if not stake:
+        return None
+    n = 1 if bet_type in ("ganyan", "cifte") else len(combos_of(bet_type, combo))
+    return payout / stake * UNIT.get(BET.get(bet_type), 1.0) * n
+
+
 def page_data(main_conn, state_conn, date_str, now=None, track="B_sabah_v10", live_track="C_canli_v10"):
-    """Web sayfasının (site/index.html) okuduğu JSON: günün koşuları, her koşunun bahisleri, altılı ve çoklu."""
+    """Web sayfasının (site/index.html) okuduğu JSON: günün koşuları ve sonuçları, her koşunun bahisleri ve
+    tuttu/tutmadı bilgisi, altılı ve çoklu kuponlar (ayak ayak)."""
     now = now or datetime.datetime.now(ZoneInfo("Europe/Istanbul"))
     races = _races(main_conn, date_str)
+    finish = {}       # sonucu yazılmış koşu -> [(derece, at no)]
+    for rid, pno, pos in main_conn.execute(
+        "SELECT ru.race_id, ru.prog_no, ru.finish FROM runners ru JOIN races r USING(race_id) "
+        "WHERE r.date = ? AND r.status = 'result' AND ru.finish >= 1 AND ru.prog_no IS NOT NULL "
+        "AND COALESCE(ru.scratched, 0) = 0 ORDER BY ru.finish, ru.prog_no",
+        (date_str,),
+    ):
+        finish.setdefault(rid, []).append((int(pos), int(pno)))
     by_id = {
-        rid: {"id": rid, "city": city, "no": no, "post": post, "star": False, "live": [], "morning": []}
+        rid: {"id": rid, "city": city, "no": no, "post": post, "star": False, "live": [], "morning": [],
+              "result": [p for _, p in finish.get(rid, [])[:3]]}
         for rid, city, no, post in main_conn.execute(
             "SELECT race_id, city, race_no, post_time FROM races WHERE date = ? AND COALESCE(status, '') != 'cancelled'",
             (date_str,),
@@ -67,19 +88,25 @@ def page_data(main_conn, state_conn, date_str, now=None, track="B_sabah_v10", li
     }
     altili, multi = [], []
     rows = state_conn.execute(
-        "SELECT track, persona, race_id, bet_type, combo, stake_tl FROM vb_bets "
+        "SELECT track, persona, race_id, bet_type, combo, stake_tl, settled, win, payout_tl FROM vb_bets "
         "WHERE track IN (?, ?) AND race_id LIKE ? ORDER BY id",
         (track, live_track, f"{date_str}%"),
     )
-    for row_track, persona, race_id, bet_type, combo_raw, stake in rows:
+    for row_track, persona, race_id, bet_type, combo_raw, stake, settled, win, payout in rows:
         legs = race_id.split("|")
         first = by_id.get(legs[0])
         if first is None:
             continue
+        combo = json.loads(combo_raw)
+        res = None if not settled else "void" if win is None else "win" if win else "lose"
+        pay = _shown_payout(bet_type, combo, stake, payout or 0.0) if res == "win" else None
+        out = {"res": res, "pay": None if pay is None else round(pay, 2)}
         if bet_type == "altili" or bet_type in MULTI_TYPES:
-            combo = json.loads(combo_raw)
+            top = 2 if bet_type == "p7" else 1          # 7'li plasede ilk iki
+            hits = [bool(set(sel) & {p for pos, p in finish[rid] if pos <= top}) if rid in finish else None
+                    for rid, sel in zip(legs, combo["selected"])]
             item = {"persona": persona, "city": first["city"], "post": first["post"], "start": first["no"],
-                    "end": races.get(legs[-1], ("?", "?", "?"))[1], "legs": combo["selected"]}
+                    "end": races.get(legs[-1], ("?", "?", "?"))[1], "legs": combo["selected"], "hits": hits, **out}
             if bet_type == "altili":
                 altili.append({**item, "cost": round(stake)})
             else:
@@ -87,7 +114,7 @@ def page_data(main_conn, state_conn, date_str, now=None, track="B_sabah_v10", li
             continue
         live = row_track == live_track
         first["live" if live else "morning"].append(
-            {"persona": persona, "desc": _desc(races, race_id, bet_type, combo_raw)}
+            {"persona": persona, "desc": _desc(races, race_id, bet_type, combo_raw), **out}
         )
         if live and persona == "Değerci Deniz":
             first["star"] = True
@@ -99,7 +126,6 @@ def page_data(main_conn, state_conn, date_str, now=None, track="B_sabah_v10", li
         "altili": sorted(altili, key=order),
         "multi": sorted(multi, key=order),
     }
-
 
 def build_messages(main_conn, state_conn, date_str, track):
     rows = state_conn.execute(

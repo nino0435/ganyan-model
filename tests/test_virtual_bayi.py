@@ -825,5 +825,70 @@ def test_web_page_json_has_post_times_live_tip_and_coupons(tmp_path):
     d = json.loads(out.read_text(encoding="utf-8"))
     assert [r["post"] for r in d["races"]] == ["14:00", "15:00", "16:00"]
     assert d["races"][1]["star"] and d["races"][1]["live"][0]["persona"] == "Değerci Deniz"
-    assert d["races"][0]["morning"] == [{"persona": "Çifte Çağla", "desc": "ÇİFTE (1-2. koşu): 1-1"}]  # A izi yok
+    assert d["races"][0]["morning"] == [
+        {"persona": "Çifte Çağla", "desc": "ÇİFTE (1-2. koşu): 1-1", "res": None, "pay": None}]   # A izi yok
     assert d["multi"][0]["name"] == "1. 3'LÜ GANYAN" and d["multi"][0]["end"] == 3
+    assert d["multi"][0]["hits"] == [None, None, None] and d["races"][0]["result"] == []
+
+
+def test_live_results_write_only_decided_races_settle_and_mark_page(tmp_path, monkeypatch):
+    """Gün içi sonuç: yalnız kazananı belli koşu yazılır (kısmi dosyadaki kazanansız koşu iptal sayılmaz),
+    bahis kapanır, sayfa verisinde sonuç, tuttu ve ikramiye görünür."""
+    import datetime as dt
+    from types import SimpleNamespace
+    from ganyan.db import init_db
+    from scripts import send_whatsapp_links as wl
+
+    date = "2026-08-01"
+    main = init_db(str(tmp_path / "main.db"))
+    for no, post in ((1, "13:00"), (2, "13:30")):
+        rid = f"{date}_Adana_{no}"
+        main.execute("INSERT INTO races (race_id, date, city, race_no, post_time, status) VALUES (?,?,?,?,?,?)",
+                     (rid, date, "Adana", no, post, "scheduled"))
+        for pno in (1, 2):
+            main.execute("INSERT INTO runners (race_id, prog_no, horse_key) VALUES (?,?,?)", (rid, pno, f"h{no}{pno}"))
+    main.commit()
+    main.close()
+    state = sqlite3.connect(str(tmp_path / "state.db"))
+    vb.ensure_schema(state)
+    for track, persona, no, combo in (("C_canli_v10", "Mantıklı Mehmet", 1, "[1]"),
+                                      ("B_sabah_v10", "Temkinli Tarık", 2, "[2]")):
+        state.execute("INSERT INTO vb_bets (track, persona, race_id, bet_type, combo, stake_tl, placed_at) "
+                      "VALUES (?,?,?,'ganyan',?,50.0,'t0')", (track, persona, f"{date}_Adana_{no}", combo))
+    state.commit()
+    state.close()
+
+    blank = ("name", "name_raw", "age", "sex", "sire", "dam", "weight", "jockey", "owner", "trainer", "gate", "hp",
+             "time_s", "agf_close", "agf_close_rank")
+
+    def race(no, status):
+        return {"race_id": f"{date}_Adana_{no}", "date": date, "city": "Adana", "race_no": no, "post_time": None,
+                "yg_no": None, "cls": "", "breed": "", "distance": None, "surface": "", "status": status}
+
+    def runner(no, pno, fin, gny):
+        return {**dict.fromkeys(blank), "race_id": f"{date}_Adana_{no}", "horse_key": f"h{no}{pno}",
+                "finish": fin, "ganyan": gny, "scratched": 0}
+
+    parsed = {"races": [race(1, "result"), race(2, "cancelled")],      # 2. koşu dosyada var ama henüz koşulmadı
+              "runners": [runner(1, 1, 1, 2.5), runner(1, 2, 2, None), runner(2, 1, None, None), runner(2, 2, None, None)],
+              "bets": [], "altili": []}
+    calls = []
+    monkeypatch.setattr(vb, "tjk_get", lambda url, **k: calls.append(url) or (200, b"x"))
+    monkeypatch.setattr(vb, "parse_results_file", lambda path, date, city: parsed)
+    args = SimpleNamespace(date=date, main_db=str(tmp_path / "main.db"), state_db=str(tmp_path / "state.db"),
+                           res_dir=str(tmp_path / "res"))
+
+    def at(hm):
+        return dt.datetime.fromisoformat(f"{date}T{hm}:00+03:00")
+
+    assert vb.cmd_live_results(args, now=at("13:02")) == 3 and not calls     # 1. koşu yeni başladı
+    assert vb.cmd_live_results(args, now=at("13:10")) == 0 and len(calls) == 1
+    assert vb.cmd_live_results(args, now=at("13:11")) == 3 and len(calls) == 1
+
+    main = sqlite3.connect(str(tmp_path / "main.db"))
+    assert dict(main.execute("SELECT race_no, status FROM races")) == {1: "result", 2: "scheduled"}
+    state = sqlite3.connect(str(tmp_path / "state.db"))
+    d = wl.page_data(main, state, date)
+    assert d["races"][0]["result"] == [1, 2]
+    assert d["races"][0]["live"] == [{"persona": "Mantıklı Mehmet", "desc": "GANYAN: 1", "res": "win", "pay": 2.5}]
+    assert d["races"][1]["morning"][0]["res"] is None and d["races"][1]["result"] == []
