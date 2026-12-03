@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Sanal ganyan bayisi — canlı veriyle 15 kumarbazı paper-trade eder (gerçek para yok).
 
-Altı paralel iz:
+Yedi paralel iz:
   - Track A-v7/v8/v9/v10 ("A_kapanis_v7", "A_kapanis_v8", "A_kapanis_v9", "A_kapanis_v10"):
     kapanışa yakın AGF + ilgili canlı modelin (v7_tcjp, v8_an, v9_kssb, v10_hlb) due_max_min<=8dk
     penceresindeki predictions_v5 satırları kullanılır; ek model çağrısı yok. İstisna Altılı: kupon ilk
@@ -11,6 +11,8 @@ Altı paralel iz:
     verilerek ayrı bir çıktı db'sine (--out) tek seferlik, günün tüm koşuları için erken tahmin
     yazdırılır; bu, normal canlı akıştaki predictions_v5'i ETKİLEMEZ).
   - Track B-v10 ("B_sabah_v10"): aynı sabah çalışması, v10_hlb ile (WhatsApp kuponunun varsayılan izi).
+  - Track C ("C_canli_v10"): koşular sürerken, v10 tahmini yeni yazılan her koşu için tekil bahis tavsiyesi
+    (ganyan/plase/ikili/sıralı/üçlü; altılı ve çifte yok, Bitik günde ilk 6 koşu).
 
 Altılı Ayşe / Kuponcu Kemal: hangi 6 koşunun altılı olduğu artık TJK'nın PROGRAM CSV'sindeki
 "X. 6'LI GANYAN Bu koşudan başlar" satırından koşu öncesinde biliniyor (ganyan/parse_program.py,
@@ -18,6 +20,7 @@ Altılı Ayşe / Kuponcu Kemal: hangi 6 koşunun altılı olduğu artık TJK'nı
 
 Alt komutlar:
   place-b  : sabah erken fund_06 koşusunu (forward_v5.py) çalıştırıp 15 kumarbazın seçimini kaydet.
+  place-live : v10 tahmini yeni yazılmış, henüz başlamamış koşular için canlı tavsiyeleri kaydet.
   place-a  : günün (zaten üretilmiş) v7/v8/v9/v10 kapanış tahminlerinden 4 Track A izinin bahislerini kaydet.
   settle   : sonuçlanmış koşuların bekleyen bahislerini gerçek ödemeyle kapat.
   report   : state/VIRTUAL_BAYI.md yaz (üstte model bazlı özet, altta her iz x kumarbaz: kasa, bahis, isabet).
@@ -31,7 +34,9 @@ import os
 import sqlite3
 import subprocess
 import sys
+import zlib
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
@@ -69,7 +74,10 @@ TRACK_A_MODELS = (
 TRACK_B = ("B_sabah_fund06", "fund_06", "Track B (sabah + fund_06)", "B-sabah")
 TRACK_B_V10 = ("B_sabah_v10", "v10_hlb", "Track B-v10 (sabah + v10_hlb)", "B-v10")
 MORNING_TRACKS = (TRACK_B, TRACK_B_V10)
-ALL_TRACKS = TRACK_A_MODELS + MORNING_TRACKS
+TRACK_LIVE = ("C_canli_v10", "v10_hlb", "Track C (canlı + v10_hlb)", "C-canlı")
+ALL_TRACKS = TRACK_A_MODELS + MORNING_TRACKS + (TRACK_LIVE,)
+LIVE_BET_TYPES = ("ganyan", "plase", "ikili", "sirali", "uclu")
+LIVE_BITIK_RACES = 6
 
 
 def ensure_schema(conn):
@@ -305,6 +313,44 @@ def cmd_place_a(args):
             total += n_track
             print(f"[virtual_bayi] place-a ({track}): {len(day)} koşu, {n_track} yeni bahis")
         print(f"[virtual_bayi] place-a toplam: {total} yeni bahis")
+    finally:
+        main_conn.close()
+        state_conn.close()
+
+
+def cmd_place_live(args, now=None):
+    """Tahmini yazılmış ve henüz başlamamış her koşu için kumarbazların o koşudaki seçimini kaydet.
+
+    Her kumarbaza yalnız o koşu verilir: tüm gün verilseydi "günün en iyi K koşusu" seçimi sonraki
+    koşuların verisini görürdü. INSERT OR IGNORE: aynı koşu için ikinci çağrı bir şey eklemez.
+    """
+    now = now or datetime.datetime.now(ZoneInfo("Europe/Istanbul"))
+    now_iso = now.isoformat(timespec="seconds")
+    track, model_version = TRACK_LIVE[:2]
+    main_conn = _open(args.main_db)
+    state_conn = _open(args.state_db)
+    ensure_schema(state_conn)
+    try:
+        post = dict(main_conn.execute("SELECT race_id, post_time FROM races WHERE date = ?", (args.date,)))
+        total = 0
+        for race in build_day(main_conn, state_conn, args.date, model_version, snap_which="max"):
+            if not any(x == x for x in race.p):          # bu koşunun tahmini henüz yok
+                continue
+            if not post.get(race.rid) or f"{args.date}T{post[race.rid]}:00+03:00" <= now_iso:
+                continue                                  # başlamış koşuya sonradan tavsiye yazılmaz
+            picks = []
+            for name, _kind, fn, bet_type in PERSONAS:
+                if bet_type not in LIVE_BET_TYPES:
+                    continue
+                if name == "Bitik Bilal" and state_conn.execute(
+                    "SELECT COUNT(*) FROM vb_bets WHERE track = ? AND persona = ? AND race_id LIKE ?",
+                    (track, name, f"{args.date}%"),
+                ).fetchone()[0] >= LIVE_BITIK_RACES:
+                    continue
+                extra = {"seed": zlib.crc32(race.rid.encode())} if name == "Rastgele Remzi" else {}
+                picks += fn([race], **extra)
+            total += _insert_picks(state_conn, track, picks, now_iso, replace=False)
+        print(f"[virtual_bayi] place-live: {total} yeni bahis ({track})")
     finally:
         main_conn.close()
         state_conn.close()
@@ -546,9 +592,11 @@ def cmd_report(args):
     try:
         lines = ["# Sanal Bayi — Canlı Kumarbaz Defteri\n"]
         lines.append(
-            "> Gerçek para yok. 15 kumarbaz (`docs/KUMARBAZ_BULGULAR.md`), altı paralel izde: "
+            "> Gerçek para yok. 15 kumarbaz (`docs/KUMARBAZ_BULGULAR.md`), yedi paralel izde: "
             "**Track A-v7/v8/v9/v10** kapanışa yakın AGF + ilgili canlı model (`v7_tcjp`, `v8_an`, `v9_kssb`, `v10_hlb`), "
-            "**Track B / B-v10** sabah erken AGF + `fund_06` / `v10_hlb` (B-v10 3 Aralık 2026'da eklendi). "
+            "**Track B / B-v10** sabah erken AGF + `fund_06` / `v10_hlb` (B-v10 3 Aralık 2026'da eklendi), "
+            "**C-canlı** her koşudan önce `v10_hlb` ile tekil koşu tavsiyesi (altılı/çifte yok, Bitik günde ilk 6 koşu; "
+            "3 Aralık 2026'da eklendi). "
             "Kasa 10.000 TL; ganyan/plase/ikili/sıralı/üçlü/çifte bahis 50 TL, Altılı Ayşe/Kuponcu "
             "Kemal'in kupon maliyeti değişken (en çok 200 TL). Kurallar `ganyan/kumarbaz_personas.py`'de, "
             "geriye dönük simülasyonla birebir aynı. "
@@ -608,6 +656,10 @@ def build_arg_parser():
     p.add_argument("--morning-db", default="state/vb_morning.db")
     p.add_argument("--model-cache-dir", default="data/forward_models")
     p.set_defaults(func=cmd_place_b)
+
+    p = sub.add_parser("place-live", help="Yeni tahmin yazılan koşuların canlı tavsiyelerini kaydet")
+    p.add_argument("--date", required=True)
+    p.set_defaults(func=cmd_place_live)
 
     p = sub.add_parser("place-a", help="Kapanış v7/v8/v9/v10 + Track A bahislerini yerleştir")
     p.add_argument("--date", required=True)

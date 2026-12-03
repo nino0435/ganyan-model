@@ -212,6 +212,9 @@ jobs:
             AFTER_N="$(pred_count)"
 
             if [ "$AFTER_N" -gt "$BEFORE_N" ]; then
+              # Sanal bayi canlı tavsiyeleri + WhatsApp link sayfası (kağıt üstü; hata tahmin akışını durdurmaz).
+              python -u scripts/run_virtual_bayi.py --main-db data/ganyan.db --state-db state/forward_v5.db place-live --date "$TODAY" | tee -a state/forward_v5.log || true
+              python scripts/send_whatsapp_links.py --main-db data/ganyan.db --state-db state/forward_v5.db --date "$TODAY" --out state/KUPON.md || true
               push_state "v6 tahmin $(date '+%Y-%m-%d %H:%M:%S')"
             fi
 

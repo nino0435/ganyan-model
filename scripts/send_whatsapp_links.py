@@ -97,6 +97,30 @@ def build_messages(main_conn, state_conn, date_str, track):
     return messages
 
 
+def build_live_messages(main_conn, state_conn, date_str, track="C_canli_v10"):
+    """Koşu başına bir mesaj, en yeni koşu en üstte. ⭐: Değerci Deniz'in oynadığı (model kalabalıktan
+    belirgin ayrıştığı) koşu."""
+    rows = state_conn.execute(
+        "SELECT race_id, persona, bet_type, combo FROM vb_bets WHERE track = ? AND race_id LIKE ? ORDER BY id",
+        (track, f"{date_str}%"),
+    ).fetchall()
+    races = _races(main_conn, date_str)
+    by_race = {}
+    for race_id, persona, bet_type, combo_raw in rows:
+        by_race.setdefault(race_id, []).append((persona, _format_combo(bet_type, combo_raw)))
+
+    messages = []
+    ordered = sorted(by_race, key=lambda rid: (races.get(rid, ("?", 0, ""))[2] or "", rid), reverse=True)
+    for rid in ordered:
+        city, race_no, post_time = races.get(rid, ("?", "?", "?"))
+        star = "⭐ " if any(p == "Değerci Deniz" for p, _ in by_race[rid]) else ""
+        lines = [f"{star}\U0001F534 *CANLI — {city.upper()} {race_no}. Koşu ({post_time})*",
+                 "_(koşu öncesi AGF + v10_hlb, kağıt üstü simülasyon — gerçek para değil)_", ""]
+        lines += [f"• {persona}: {desc}" for persona, desc in by_race[rid]]
+        messages.append(("\n".join(lines), f"{star}CANLI — {city} {race_no}. koşu ({post_time})"))
+    return messages
+
+
 def wa_link(text, phone=""):
     return f"https://wa.me/{phone}?text={urllib.parse.quote(text)}"
 
@@ -126,8 +150,9 @@ def main(argv=None):
     messages = build_messages(main_conn, state_conn, args.date, args.track)
 
     if args.out:
-        Path(args.out).write_text(markdown(args.date, messages), encoding="utf-8")
-        print(f"[whatsapp] yazıldı: {args.out} ({len(messages)} mesaj)")
+        page = build_live_messages(main_conn, state_conn, args.date) + messages
+        Path(args.out).write_text(markdown(args.date, page), encoding="utf-8")
+        print(f"[whatsapp] yazıldı: {args.out} ({len(page)} mesaj)")
         return 0
 
     if not messages:

@@ -686,3 +686,45 @@ def test_whatsapp_page_has_send_link_without_phone_number(tmp_path):
     assert "Mantıklı Mehmet: GANYAN: 1" in parse_qs(urlparse(link).query)["text"][0]
     assert wa.main(args + ["--date", "2026-06-02"]) == 0
     assert "kayıtlı bahis yok" in out.read_text(encoding="utf-8")      # dünkü linkler ortada kalmaz
+
+
+def test_place_live_tips_only_predicted_upcoming_races(tmp_path):
+    import datetime
+    from types import SimpleNamespace
+    from scripts import send_whatsapp_links as wa
+    from scripts.forward_v5 import PREDICTIONS_V5_SQL
+
+    date = "2026-07-01"
+    main = sqlite3.connect(str(tmp_path / "main.db"))
+    _main_db().backup(main)
+    for no, post in ((1, "13:00"), (2, "14:00"), (3, "15:00")):    # 1 başlamış, 2 tahminli, 3 tahminsiz
+        rid = f"{date}_Adana_{no}"
+        _add_race(main, rid, date, "Adana", no, post, "scheduled",
+                  [(1, f"h{no}a", None, None, 0), (2, f"h{no}b", None, None, 0), (3, f"h{no}c", None, None, 0)])
+        for pno, agf, gl in ((1, 70.0, 1.4), (2, 20.0, 5.0), (3, 10.0, 11.0)):
+            _add_snap(main, rid, pno, f"{date}T12:50:00+03:00", agf, gl)
+    state = sqlite3.connect(str(tmp_path / "state.db"))
+    state.execute(PREDICTIONS_V5_SQL)
+    for no in (1, 2):
+        for pno, p in ((1, 0.3), (2, 0.5), (3, 0.2)):
+            state.execute(
+                "INSERT INTO predictions_v5 (race_id, prog_no, model_version, created_at, p_win) VALUES (?,?,?,?,?)",
+                (f"{date}_Adana_{no}", pno, "v10_hlb", f"{date}T12:52:00+03:00", p))
+    state.commit()
+
+    args = SimpleNamespace(date=date, main_db=str(tmp_path / "main.db"), state_db=str(tmp_path / "state.db"))
+    now = datetime.datetime.fromisoformat(f"{date}T13:52:00+03:00")
+    vb.cmd_place_live(args, now=now)
+    q = "SELECT race_id, bet_type FROM vb_bets WHERE track = 'C_canli_v10'"
+    first = state.execute(q).fetchall()
+    assert {r[0] for r in first} == {f"{date}_Adana_2"}
+    assert {r[1] for r in first} <= set(vb.LIVE_BET_TYPES)
+    vb.cmd_place_live(args, now=now)
+    assert state.execute(q).fetchall() == first                      # ikinci çağrı eklemez
+
+    page = wa.build_live_messages(main, state, date)
+    assert len(page) == 1 and page[0][0].startswith("⭐")            # at 2: p=0,5, AGF payı 0,2 -> yıldız
+    out = tmp_path / "KUPON.md"
+    assert wa.main(["--main-db", args.main_db, "--state-db", args.state_db, "--date", date, "--out", str(out)]) == 0
+    text = out.read_text(encoding="utf-8")
+    assert "Adana 2. koşu (14:00)" in text and "https://wa.me/?text=" in text
