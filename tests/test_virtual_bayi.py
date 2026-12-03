@@ -659,3 +659,30 @@ def test_place_b_places_both_morning_tracks(tmp_path, monkeypatch):
     state = sqlite3.connect(str(tmp_path / "state.db"))
     got = dict(state.execute("SELECT track, combo FROM vb_bets WHERE persona = 'Mantıklı Mehmet'"))
     assert got == {"B_sabah_fund06": "[1]", "B_sabah_v10": "[2]"}     # her iz kendi modelinin favorisini oynar
+
+
+def test_whatsapp_page_has_send_link_without_phone_number(tmp_path):
+    from urllib.parse import parse_qs, urlparse
+    from scripts import send_whatsapp_links as wa
+
+    date, rid = "2026-06-01", "2026-06-01_Adana_1"
+    main = sqlite3.connect(str(tmp_path / "main.db"))
+    _main_db().backup(main)
+    _add_race(main, rid, date, "Adana", 1, "14:00", "scheduled", [(1, "h1", None, None, 0)])
+    main.close()
+    state = sqlite3.connect(str(tmp_path / "state.db"))
+    vb.ensure_schema(state)
+    state.execute(
+        "INSERT INTO vb_bets (track, persona, race_id, bet_type, combo, stake_tl, placed_at) "
+        "VALUES ('B_sabah_v10', 'Mantıklı Mehmet', ?, 'ganyan', '[1]', 50.0, 't0')", (rid,))
+    state.commit()
+    state.close()
+
+    out = tmp_path / "KUPON.md"
+    args = ["--main-db", str(tmp_path / "main.db"), "--state-db", str(tmp_path / "state.db"), "--out", str(out)]
+    assert wa.main(args + ["--date", date]) == 0
+    link = out.read_text(encoding="utf-8").split("](", 1)[1].split(")", 1)[0]
+    assert link.startswith("https://wa.me/?text=")
+    assert "Mantıklı Mehmet: GANYAN: 1" in parse_qs(urlparse(link).query)["text"][0]
+    assert wa.main(args + ["--date", "2026-06-02"]) == 0
+    assert "kayıtlı bahis yok" in out.read_text(encoding="utf-8")      # dünkü linkler ortada kalmaz

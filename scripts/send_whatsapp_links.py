@@ -4,7 +4,8 @@ linki üretir. API anahtarı/hesap gerekmez — link açıldığında WhatsApp't
 gelir, göndermeyi kullanıcı kendisi yapar.
 
 Kullanım:
-    python scripts/send_whatsapp_links.py --date 2026-12-02 905XXXXXXXXX [905YYYYYYYYY ...]
+    python scripts/send_whatsapp_links.py --date 2026-12-02 [905XXXXXXXXX ...]
+    (numara verilmezse link açılınca kişi/grup WhatsApp'ta seçilir; --out ile linkler dosyaya yazılır)
 """
 import argparse
 import json
@@ -96,28 +97,48 @@ def build_messages(main_conn, state_conn, date_str, track):
     return messages
 
 
+def wa_link(text, phone=""):
+    return f"https://wa.me/{phone}?text={urllib.parse.quote(text)}"
+
+
+def markdown(date_str, messages):
+    """Telefondan açılıp dokunulacak sayfa: her mesaj için bir gönderme linki ve metnin önizlemesi."""
+    lines = [f"# Günün kuponları — {date_str}", ""]
+    if not messages:
+        lines.append("Bu gün için kayıtlı bahis yok.")
+    for text, label in messages:
+        lines += [f"## {label}", "", f"**[📲 WhatsApp'ta gönder]({wa_link(text)})**", "", "```", text, "```", ""]
+    return "\n".join(lines) + "\n"
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--main-db", default="data/ganyan.db")
     ap.add_argument("--state-db", default="state/forward_v5.db")
     ap.add_argument("--date", required=True)
     ap.add_argument("--track", default="B_sabah_v10")
-    ap.add_argument("phones", nargs="+", help="Alıcı numaraları, 90 ile başlayan, + olmadan")
+    ap.add_argument("--out", help="Linkleri bu markdown dosyasına yaz")
+    ap.add_argument("phones", nargs="*", help="Alıcı numaraları, 90 ile başlayan, + olmadan (boşsa WhatsApp'ta seçilir)")
     args = ap.parse_args(argv)
 
     main_conn = sqlite3.connect(args.main_db)
     state_conn = sqlite3.connect(args.state_db)
     messages = build_messages(main_conn, state_conn, args.date, args.track)
 
+    if args.out:
+        Path(args.out).write_text(markdown(args.date, messages), encoding="utf-8")
+        print(f"[whatsapp] yazıldı: {args.out} ({len(messages)} mesaj)")
+        return 0
+
     if not messages:
         print(f"{args.date} / {args.track} için kayıtlı bahis bulunamadı.")
         return 1
 
     for text, label in messages:
-        encoded = urllib.parse.quote(text)
-        for phone in args.phones:
-            print(f"\n== {label} -> {phone} ==")
-            print(f"https://wa.me/{phone}?text={encoded}")
+        for phone in args.phones or [""]:
+            target = phone or "kişiyi WhatsApp'ta seç"
+            print(f"\n== {label} -> {target} ==")
+            print(wa_link(text, phone))
     return 0
 
 
