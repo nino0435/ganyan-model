@@ -1239,3 +1239,9 @@
 [21:25:54] v10_hlb: 1 koşu için 12 tahmin yazıldı [Antalya 21:30 (mtp=7.5m, S=92%, G=100%)]
 [21:25:54] fund_06: 1 koşu için 12 tahmin yazıldı [Antalya 21:30 (mtp=7.5m, S=92%, G=100%)]
 [virtual_bayi] place-live: 8 yeni bahis (C_canli_v10)
+[virtual_bayi] settle: 0 bahis sonuçlandı, 0 boş (oynanmamış) sayıldı
+[virtual_bayi] place-a (A_kapanis_v7): 17 koşu, 46 yeni bahis
+[virtual_bayi] place-a (A_kapanis_v8): 17 koşu, 49 yeni bahis
+[virtual_bayi] place-a (A_kapanis_v9): 17 koşu, 46 yeni bahis
+[virtual_bayi] place-a (A_kapanis_v10): 17 koşu, 52 yeni bahis
+[virtual_bayi] place-a toplam: 193 yeni bahis
