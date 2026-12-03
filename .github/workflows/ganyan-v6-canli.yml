@@ -212,8 +212,9 @@ jobs:
             AFTER_N="$(pred_count)"
 
             # Biten koşuların TJK sonucu + sanal bayi settle (sayfadaki tuttu/tutmadı); 0 = yeni sonuç yazıldı.
-            python -u scripts/run_virtual_bayi.py --main-db data/ganyan.db --state-db state/forward_v5.db live-results --date "$TODAY" 2>&1 | tee -a state/forward_v5.log
-            NEW_RESULTS="${PIPESTATUS[0]}"
+            # Bu adım -eo pipefail ile koşar; "yeni sonuç yok" 3 döner. Grup + `|| true` olmazsa döngü ölür.
+            NEW_RESULTS=1
+            { python -u scripts/run_virtual_bayi.py --main-db data/ganyan.db --state-db state/forward_v5.db live-results --date "$TODAY" 2>&1 | tee -a state/forward_v5.log; NEW_RESULTS="${PIPESTATUS[0]}"; } || true
 
             if [ "$AFTER_N" -gt "$BEFORE_N" ] || [ "$NEW_RESULTS" = "0" ]; then
               # Sanal bayi canlı tavsiyeleri + WhatsApp link sayfası (kağıt üstü; hata tahmin akışını durdurmaz).
