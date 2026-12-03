@@ -4,7 +4,9 @@
 Beş paralel iz:
   - Track A-v7/v8/v9/v10 ("A_kapanis_v7", "A_kapanis_v8", "A_kapanis_v9", "A_kapanis_v10"):
     kapanışa yakın AGF + ilgili canlı modelin (v7_tcjp, v8_an, v9_kssb, v10_hlb) due_max_min<=8dk
-    penceresindeki predictions_v5 satırları kullanılır; ek model çağrısı yok.
+    penceresindeki predictions_v5 satırları kullanılır; ek model çağrısı yok. İstisna Altılı: kupon ilk
+    ayaktan önce alındığı için yalnız ilk ayak saatine kadarki AGF/tahmin görülür (Altılı Ayşe'ye sonraki
+    ayakların tahmini o saatte henüz olmadığından A izlerinde kupon kurulamaz; Kuponcu Kemal AGF ile oynar).
   - Track B ("B_sabah_fund06"): günün ilk AGF'si + fund_06 (forward_v5.py --due-max-min çok büyük
     verilerek ayrı bir çıktı db'sine (--out) tek seferlik, günün tüm koşuları için erken tahmin
     yazdırılır; bu, normal canlı akıştaki predictions_v5'i ETKİLEMEZ).
@@ -111,9 +113,13 @@ def _field(main_conn, date_str):
     return out
 
 
-def _agf_snapshot_map(main_conn, date_str, which="max"):
-    """{(race_id, prog_no): (agf_pct, ganyan_live)} — which='max': en son (kapanışa yakın), 'min': en ilk (sabah)."""
+def _agf_snapshot_map(main_conn, date_str, which="max", cutoff=None):
+    """{(race_id, prog_no): (agf_pct, ganyan_live)} — which='max': en son (kapanışa yakın), 'min': en ilk (sabah).
+
+    cutoff (ISO, +03:00; captured_at ile aynı biçim): yalnız o ana kadar alınmış kayıtlar.
+    """
     agg = "MAX" if which == "max" else "MIN"
+    before = "AND s2.captured_at <= ?" if cutoff else ""
     rows = main_conn.execute(
         f"""
         SELECT s.race_id, s.prog_no, s.agf_pct, s.ganyan_live
@@ -121,22 +127,27 @@ def _agf_snapshot_map(main_conn, date_str, which="max"):
         JOIN (
             SELECT race_id, prog_no, {agg}(captured_at) AS cap
             FROM agf_snapshots s2 JOIN races r2 USING(race_id)
-            WHERE r2.date = ?
+            WHERE r2.date = ? {before}
             GROUP BY race_id, prog_no
         ) m ON m.race_id = s.race_id AND m.prog_no = s.prog_no AND m.cap = s.captured_at
         """,
-        (date_str,),
+        (date_str, cutoff) if cutoff else (date_str,),
     ).fetchall()
     return {(rid, int(pno)): (agf, gl) for rid, pno, agf, gl in rows}
 
 
-def build_day(main_conn, pred_conn, date_str, model_version, snap_which):
-    """DayRace listesi: predictions_v5 (pred_conn, model_version) + agf_snapshots (main_conn, snap_which)."""
+def build_day(main_conn, pred_conn, date_str, model_version, snap_which, cutoff=None):
+    """DayRace listesi: predictions_v5 (pred_conn, model_version) + agf_snapshots (main_conn, snap_which).
+
+    cutoff verilirse yalnız o ana kadar var olan AGF kaydı ve tahmin görülür (yoksa NaN). Saha (çekilen
+    atlar) yine günün son halidir: cutoff'tan sonra çekilen at da listede yoktur.
+    """
     field = _field(main_conn, date_str)
-    snaps = _agf_snapshot_map(main_conn, date_str, which=snap_which)
+    snaps = _agf_snapshot_map(main_conn, date_str, which=snap_which, cutoff=cutoff)
     preds = pred_conn.execute(
-        "SELECT race_id, prog_no, p_win FROM predictions_v5 WHERE model_version = ? AND race_id LIKE ?",
-        (model_version, f"{date_str}%"),
+        "SELECT race_id, prog_no, p_win FROM predictions_v5 WHERE model_version = ? AND race_id LIKE ?"
+        + (" AND created_at <= ?" if cutoff else ""),
+        (model_version, f"{date_str}%") + ((cutoff,) if cutoff else ()),
     ).fetchall()
     p_by = {(rid, int(pno)): float(p) for rid, pno, p in preds}
 
@@ -200,6 +211,20 @@ def _altili_groups(main_conn, date_str):
     return out
 
 
+def _altili_cutoff(main_conn, date_str, groups):
+    """Günün en erken altılısının ilk ayak saati (ISO, +03:00), yoksa None.
+
+    Tek sınır: p_altili günün gruplarından birini seçtiği için seçim anında hepsi aynı bilgiyle görülmeli.
+    """
+    posts = [
+        row[0]
+        for g in groups
+        for row in main_conn.execute("SELECT post_time FROM races WHERE race_id = ?", (g.race_ids[0],))
+        if row[0]
+    ]
+    return f"{date_str}T{min(posts)}:00+03:00" if posts else None
+
+
 def cmd_place_b(args):
     """Sabah erken fund_06 tahminini (ayrı --out db'ye) üretip Track B'nin bahislerini kaydet.
 
@@ -252,6 +277,7 @@ def cmd_place_a(args):
     ensure_schema(state_conn)
     try:
         groups = _altili_groups(main_conn, args.date)
+        cutoff = _altili_cutoff(main_conn, args.date, groups)
         now_iso = datetime.datetime.now().isoformat(timespec="seconds")
         total = 0
         for track, model_version, _label, _short in TRACK_A_MODELS:
@@ -261,14 +287,17 @@ def cmd_place_a(args):
                 )
                 continue
             day = build_day(main_conn, state_conn, args.date, model_version, snap_which="max")
-            day_by_rid = {r.rid: r for r in day}
             n_track = 0
             for _name, _kind, fn, _bet_type in PERSONAS:
                 n_track += _insert_picks(state_conn, track, fn(day), now_iso, replace=False)
-            for _name, _kind, fn, _bet_type in ALTILI_PERSONAS:
-                n_track += _insert_picks(
-                    state_conn, track, fn(groups, day_by_rid), now_iso, replace=False
-                )
+            if cutoff:
+                early = build_day(main_conn, state_conn, args.date, model_version, snap_which="max", cutoff=cutoff)
+                early_by_rid = {r.rid: r for r in early}
+                for _name, _kind, fn, _bet_type in ALTILI_PERSONAS:
+                    picks = [
+                        pk._replace(combo={**pk.combo, "cutoff": cutoff}) for pk in fn(groups, early_by_rid)
+                    ]
+                    n_track += _insert_picks(state_conn, track, picks, now_iso, replace=False)
             total += n_track
             print(f"[virtual_bayi] place-a ({track}): {len(day)} koşu, {n_track} yeni bahis")
         print(f"[virtual_bayi] place-a toplam: {total} yeni bahis")
@@ -485,7 +514,9 @@ def _ledger(conn, track, persona):
     rows = conn.execute(
         """
         SELECT settled, win, stake_tl, payout_tl FROM vb_bets
-        WHERE track = ? AND persona = ? ORDER BY placed_at, id
+        WHERE track = ? AND persona = ?
+          AND NOT (track LIKE 'A%' AND bet_type = 'altili' AND combo NOT LIKE '%"cutoff"%')
+        ORDER BY placed_at, id
         """,
         (track, persona),
     ).fetchall()
@@ -517,6 +548,8 @@ def cmd_report(args):
             "Kasa 10.000 TL; ganyan/plase/ikili/sıralı/üçlü/çifte bahis 50 TL, Altılı Ayşe/Kuponcu "
             "Kemal'in kupon maliyeti değişken (en çok 200 TL). Kurallar `ganyan/kumarbaz_personas.py`'de, "
             "geriye dönük simülasyonla birebir aynı. "
+            "A izlerinde altılı yalnız ilk ayak saatine kadarki veriyle kurulur (Altılı Ayşe bu yüzden oynayamaz); "
+            "sonraki ayakların kapanış verisiyle kurulmuş eski A izi kuponları sayılmaz. "
             "**Not:** `v7`/`v8`/`v9` izleri `v10` ve `fund_06`'dan sonra eklendiği için kasa yanında sonuçlanan "
             "bahis sayısı da karşılaştırılmalıdır. Bitik Bilal (kaybedince bahis ikiye katlanır) ve Stratejik Selin "
             "(çeyrek Kelly) bahis tutarını sonuçlanma sırasına göre belirler; bekleyen bahislerde tutar henüz belli "

@@ -190,8 +190,13 @@ def _leg_vals(r, which):
 
 
 def altili_coupon(legs_day, which):
-    """6 ayağın DayRace'leri (sırayla) -> allocate_coupon_a sonucu, ya da None (hazır değilse)."""
-    if len(legs_day) != 6 or any(not r.hasp for r in legs_day):
+    """6 ayağın DayRace'leri (sırayla) -> allocate_coupon_a sonucu, ya da None (hazır değilse).
+
+    AGF kuponu (which="agf") model tahmini istemez; yalnız her ayağın AGF payı dolu olmalı.
+    """
+    if len(legs_day) != 6 or any(
+        not (r.hasp if which == "model" else r.n > 0 and np.isfinite(r.agfp).all()) for r in legs_day
+    ):
         return None
     legs = [_leg_vals(r, which) for r in legs_day]
     c = allocate_coupon_a(legs, ALT_BUDGET, unit_tl=ALT_UNIT_TL)

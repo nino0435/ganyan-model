@@ -577,3 +577,51 @@ def test_report_includes_model_summary_and_all_five_tracks(tmp_path):
     for _track, _mv, label, _short in vb.ALL_TRACKS:
         assert f"## {label}" in md
     assert "| Mantıklı Mehmet | 10,050 (1) | 10,100 (1) | 10,150 (1) | 10,200 (1) | 10,250 (1) |" in md
+
+
+def test_track_a_altili_uses_only_data_known_at_first_leg_post(tmp_path):
+    """A izi kuponu ilk ayakta alınır: sonraki ayakların sonradan gelen AGF'si/tahmini kuponu etkilemez."""
+    from types import SimpleNamespace
+    from scripts.forward_v5 import PREDICTIONS_V5_SQL
+
+    date, city = "2026-04-01", "Adana"
+    main_path, state_path = tmp_path / "main.db", tmp_path / "state.db"
+    main = sqlite3.connect(str(main_path))
+    _main_db().backup(main)
+    state = sqlite3.connect(str(state_path))
+    state.execute(PREDICTIONS_V5_SQL)
+    vb.ensure_schema(state)
+    for no in range(1, 7):
+        rid, post = f"{date}_{city}_{no}", f"{13 + no}:00"          # 1. ayak 14:00
+        _add_race(main, rid, date, city, no, post, "scheduled",
+                  [(1, f"h{no}a", None, None, 0), (2, f"h{no}b", None, None, 0)])
+        for cap, a1, a2 in ((f"{date}T13:55:00+03:00", 90.0, 10.0), (f"{date}T{13 + no}:30:00+03:00", 5.0, 95.0)):
+            _add_snap(main, rid, 1, cap, a1, 2.0)
+            _add_snap(main, rid, 2, cap, a2, 4.0)
+        for pno, p in ((1, 0.9), (2, 0.1)):
+            state.execute(
+                "INSERT INTO predictions_v5 (race_id, prog_no, model_version, created_at, p_win) VALUES (?,?,?,?,?)",
+                (rid, pno, "v10_hlb", f"{date}T{12 + no}:52:00+03:00", p),   # her koşu kendi saatinden 8 dk önce
+            )
+    _add_altili_schedule(main, date, city, 1, 1, 6)
+    # eski (geleceği gören) A izi kuponu: raporda sayılmaz
+    state.execute(
+        "INSERT INTO vb_bets (track, persona, race_id, bet_type, combo, stake_tl, placed_at, settled, win, payout_tl) "
+        "VALUES ('A_kapanis_v10', 'Altılı Ayşe', 'eski', 'altili', '{\"selected\": []}', 200.0, 't0', 1, 1, 9999.0)"
+    )
+    state.commit()
+    main.close()
+    state.close()
+
+    vb.cmd_place_a(SimpleNamespace(date=date, main_db=str(main_path), state_db=str(state_path)))
+
+    state = sqlite3.connect(str(state_path))
+    new = state.execute(
+        "SELECT persona, combo FROM vb_bets WHERE track = 'A_kapanis_v10' AND bet_type = 'altili' AND race_id != 'eski'"
+    ).fetchall()
+    assert [r[0] for r in new] == ["Kuponcu Kemal"]          # Ayşe: sonraki ayakların tahmini 14:00'te yok
+    combo = json.loads(new[0][1])
+    assert combo["cutoff"] == f"{date}T14:00:00+03:00"
+    assert all(leg[0] == 1 for leg in combo["selected"])      # 13:55 favorisi (1); sonradan favori olan 2 değil
+    assert vb._ledger(state, "A_kapanis_v10", "Altılı Ayşe")["bank"] == pytest.approx(kp.BANK0)
+    assert vb._ledger(state, "A_kapanis_v10", "Kuponcu Kemal")["n_pending"] == 1
