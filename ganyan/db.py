@@ -331,6 +331,7 @@ def upsert_program(conn, parsed):
 
     for run in parsed.get("runners", []):
         row = dict(run)
+        row.setdefault("scratched", 0)
         if row.get("son6") is not None and not isinstance(row["son6"], str):
             # Keep raw string or JSON if needed; spec §2.3 says raw text is stored or parsed
             pass
@@ -339,11 +340,11 @@ def upsert_program(conn, parsed):
             INSERT INTO runners (
                 race_id, prog_no, horse_key, name, name_raw, age, sex, sire, dam,
                 weight, jockey, owner, trainer, gate, hp,
-                son6, kgs, s20, best_time_s, agf_close, agf_close_rank
+                son6, kgs, s20, best_time_s, agf_close, agf_close_rank, scratched
             ) VALUES (
                 :race_id, :prog_no, :horse_key, :name, :name_raw, :age, :sex, :sire, :dam,
                 :weight, :jockey, :owner, :trainer, :gate, :hp,
-                :son6_raw, :kgs, :s20, :best_time_s, :agf_pct, :agf_rank
+                :son6_raw, :kgs, :s20, :best_time_s, :agf_pct, :agf_rank, :scratched
             )
             ON CONFLICT(race_id, horse_key) DO UPDATE SET
                 prog_no = excluded.prog_no,
@@ -364,7 +365,9 @@ def upsert_program(conn, parsed):
                 s20 = excluded.s20,
                 best_time_s = excluded.best_time_s,
                 agf_close = COALESCE(runners.agf_close, excluded.agf_close),
-                agf_close_rank = COALESCE(runners.agf_close_rank, excluded.agf_close_rank)
+                agf_close_rank = COALESCE(runners.agf_close_rank, excluded.agf_close_rank),
+                -- program "koşmaz"ı yalnız işaretler, silmez: sonuçtan gelen 1 sonraki program tazelemesinde kalır
+                scratched = MAX(COALESCE(runners.scratched, 0), COALESCE(excluded.scratched, 0))
             """,
             row,
         )

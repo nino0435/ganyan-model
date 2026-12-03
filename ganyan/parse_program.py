@@ -135,6 +135,7 @@ def parse_program_file(path, date=None, city=None):
                 "kgs": int_or_none(c[13]),
                 "s20": int_or_none(c[14]),
                 "best_time_s": race_time(c[15]),
+                "scratched": int("Koşmaz" in c[1]),     # programda yalnız at adı sütununda yazar
             })
 
     # TJK AGF açılmadan hemen önce tüm atlara geçici '%0(1)..%0(N)' basabiliyor;

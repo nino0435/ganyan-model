@@ -252,3 +252,22 @@ def test_snapshot_agf_still_stores_agf_when_live_html_fails(tmp_path, monkeypatc
     n, rows = _run_snapshot(tmp_path, monkeypatch, None)       # HTML 500 -> canlı oran yok, AGF yine kaydedilir
     assert n == 2
     assert rows == [(1, 60.0, None), (2, 40.0, None)]
+
+
+def test_program_marks_non_runners_and_refresh_keeps_the_mark(tmp_path):
+    """Programda "(Koşmaz)" yazan at koşu öncesinde scratched=1 olur (model ve kumarbazlar onu saymaz); işaretsiz bir
+    program tazelemesi bunu silmez."""
+    text = open(FIXTURE, encoding="utf-8-sig").read()
+    assert text.count(";MISS DEVRAN KG K DB;") == 1
+    marked = tmp_path / "isaretli.csv"
+    marked.write_text(text.replace(";MISS DEVRAN KG K DB;", ";MISS DEVRAN KG K DB (Koşmaz);"), encoding="utf-8-sig")
+    res = parse_program_file(marked, date="2026-10-27", city="Adana")
+    assert [r["name"] for r in res["runners"] if r["scratched"]] == ["MISS DEVRAN"]
+
+    conn = init_db(tmp_path / "prog.db")
+    upsert_program(conn, parse_program_file(FIXTURE, date="2026-10-27", city="Adana"))
+    assert conn.execute("SELECT SUM(scratched) FROM runners").fetchone()[0] == 0
+    upsert_program(conn, res)
+    upsert_program(conn, parse_program_file(FIXTURE, date="2026-10-27", city="Adana"))
+    assert [n for (n,) in conn.execute("SELECT name FROM runners WHERE scratched = 1")] == ["MISS DEVRAN"]
+    conn.close()
