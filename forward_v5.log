@@ -1233,3 +1233,9 @@
 [virtual_bayi] live-results: 1 koşunun sonucu yazıldı
 [virtual_bayi] settle: 19 bahis sonuçlandı, 0 boş (oynanmamış) sayıldı
 [virtual_bayi] place-live: 0 yeni bahis (C_canli_v10)
+[21:25:54] v7_tcjp: 1 koşu için 12 tahmin yazıldı [Antalya 21:30 (mtp=7.5m, S=92%, G=100%)]
+[21:25:54] v8_an: 1 koşu için 12 tahmin yazıldı [Antalya 21:30 (mtp=7.5m, S=92%, G=100%)]
+[21:25:54] v9_kssb: 1 koşu için 12 tahmin yazıldı [Antalya 21:30 (mtp=7.5m, S=92%, G=100%)]
+[21:25:54] v10_hlb: 1 koşu için 12 tahmin yazıldı [Antalya 21:30 (mtp=7.5m, S=92%, G=100%)]
+[21:25:54] fund_06: 1 koşu için 12 tahmin yazıldı [Antalya 21:30 (mtp=7.5m, S=92%, G=100%)]
+[virtual_bayi] place-live: 8 yeni bahis (C_canli_v10)
