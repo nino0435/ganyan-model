@@ -13,9 +13,9 @@ def _main_db():
     conn.executescript(
         """
         CREATE TABLE races (race_id TEXT PRIMARY KEY, date TEXT, city TEXT, race_no INT,
-                             post_time TEXT, status TEXT);
+                             post_time TEXT, status TEXT, breed TEXT, distance INT, surface TEXT, cls TEXT);
         CREATE TABLE runners (race_id TEXT, prog_no INT, horse_key TEXT, finish INT, ganyan REAL,
-                               scratched INT DEFAULT 0);
+                               scratched INT DEFAULT 0, name TEXT);
         CREATE TABLE agf_snapshots (race_id TEXT, prog_no INT, captured_at TEXT, agf_pct REAL, ganyan_live REAL);
         CREATE TABLE bets (race_id TEXT, bet TEXT, combo TEXT, payout REAL);
         CREATE TABLE altili (date TEXT, city TEXT, which INT, start_race INT, end_race INT,
@@ -27,9 +27,11 @@ def _main_db():
 
 def _add_race(conn, rid, date, city, no, post_time, status, runners):
     """runners: [(prog_no, horse_key, finish, ganyan, scratched)]."""
-    conn.execute("INSERT INTO races VALUES (?,?,?,?,?,?)", (rid, date, city, no, post_time, status))
+    conn.execute("INSERT INTO races (race_id, date, city, race_no, post_time, status) VALUES (?,?,?,?,?,?)",
+                 (rid, date, city, no, post_time, status))
     for pno, hk, finish, ganyan, scr in runners:
-        conn.execute("INSERT INTO runners VALUES (?,?,?,?,?,?)", (rid, pno, hk, finish, ganyan, scr))
+        conn.execute("INSERT INTO runners (race_id, prog_no, horse_key, finish, ganyan, scratched) VALUES (?,?,?,?,?,?)",
+                     (rid, pno, hk, finish, ganyan, scr))
     conn.commit()
 
 
@@ -805,6 +807,8 @@ def test_web_page_json_has_post_times_live_tip_and_coupons(tmp_path):
     _main_db().backup(main)
     for no in (1, 2, 3):
         _add_race(main, f"{date}_Adana_{no}", date, "Adana", no, f"1{3 + no}:00", "scheduled", [(1, f"h{no}", None, None, 0)])
+    main.execute("UPDATE runners SET name = upper(horse_key)")
+    main.commit()
     main.close()
     state = sqlite3.connect(str(tmp_path / "state.db"))
     vb.ensure_schema(state)
@@ -825,8 +829,9 @@ def test_web_page_json_has_post_times_live_tip_and_coupons(tmp_path):
     d = json.loads(out.read_text(encoding="utf-8"))
     assert [r["post"] for r in d["races"]] == ["14:00", "15:00", "16:00"]
     assert d["races"][1]["star"] and d["races"][1]["live"][0]["persona"] == "Değerci Deniz"
-    assert d["races"][0]["morning"] == [
-        {"persona": "Çifte Çağla", "desc": "ÇİFTE (1-2. koşu): 1-1", "res": None, "pay": None}]   # A izi yok
+    cifte, = d["races"][0]["morning"]                                    # A izi yok
+    assert (cifte["persona"], cifte["desc"], cifte["type"]) == ("Çifte Çağla", "ÇİFTE (1-2. koşu): 1-1", "ÇİFTE (1-2. koşu)")
+    assert [h["name"] for h in cifte["picks"]] == ["H1", "H2"] and cifte["res"] is None
     assert d["multi"][0]["name"] == "1. 3'LÜ GANYAN" and d["multi"][0]["end"] == 3
     assert d["multi"][0]["hits"] == [None, None, None] and d["races"][0]["result"] == []
 
@@ -893,7 +898,8 @@ def test_live_results_write_only_decided_races_settle_and_mark_page(tmp_path, mo
     state = sqlite3.connect(str(tmp_path / "state.db"))
     d = wl.page_data(main, state, date)
     assert d["races"][0]["result"] == [1, 2]
-    assert d["races"][0]["live"] == [{"persona": "Mantıklı Mehmet", "desc": "GANYAN: 1", "res": "win", "pay": 2.5}]
+    bet, = d["races"][0]["live"]
+    assert (bet["persona"], bet["desc"], bet["res"], bet["pay"]) == ("Mantıklı Mehmet", "GANYAN: 1", "win", 2.5)
     assert d["races"][1]["morning"][0]["res"] is None and d["races"][1]["result"] == []
 
 
@@ -938,3 +944,32 @@ def test_unplayable_tips_hidden_on_page_and_whatsapp(tmp_path):
 
     d = wl.page_data(main, state, date, offers=wl._offers(tmp_path / "yok", date))
     assert sum(len(r["live"]) + len(r["morning"]) for r in d["races"]) == 7
+
+
+def test_page_marks_non_runners_and_shows_horse_names(tmp_path):
+    """Programda "(Koşmaz)" yazan at: tek atlık bahis gizlenir, çok atlıda ve kuponda işaretlenir; adlar, AGF ve
+    koşu bilgisi sayfa verisinde yer alır."""
+    from scripts import send_whatsapp_links as wl
+
+    date, rid = "2026-09-02", "2026-09-02_Adana_1"
+    main = sqlite3.connect(":memory:")
+    _main_db().backup(main)
+    _add_race(main, rid, date, "Adana", 1, "14:00", "scheduled", [(1, "bir", None, None, 0), (2, "iki", None, None, 0)])
+    main.execute("UPDATE races SET breed = 'Ingiliz', distance = 1400, surface = 'Kum', cls = 'Maiden'")
+    main.execute("UPDATE runners SET name = 'AT ' || prog_no")
+    _add_snap(main, rid, 1, f"{date}T10:00:00+03:00", 20.0, None)
+    _add_snap(main, rid, 1, f"{date}T12:00:00+03:00", 33.0, None)
+    state = sqlite3.connect(":memory:")
+    vb.ensure_schema(state)
+    for persona, bet_type, combo in (("Mantıklı Mehmet", "ganyan", "[1]"), ("Rastgele Remzi", "ganyan", "[2]"),
+                                     ("İkili İlhan", "ikili", "[1, 2]")):
+        state.execute("INSERT INTO vb_bets (track, persona, race_id, bet_type, combo, stake_tl, placed_at) "
+                      "VALUES ('B_sabah_v10',?,?,?,?,50.0,'t0')", (persona, rid, bet_type, combo))
+    (tmp_path / f"{date}_Adana.csv").write_text(
+        "1. Kosu : 14.00;X\n1;BİR;3y\n2;İKİ KG (Koşmaz);3y\nGANYAN;İKİLİ\n", encoding="utf-8")
+    d = wl.page_data(main, state, date, scratched=wl._scratched(tmp_path, date))
+    race, = d["races"]
+    assert race["info"] == "1400 m · Kum · İngiliz · Maiden"
+    assert [b["persona"] for b in race["morning"]] == ["Mantıklı Mehmet", "İkili İlhan"]
+    assert race["morning"][0]["picks"] == [{"n": 1, "name": "AT 1", "agf": 33.0, "out": False}]
+    assert [h["out"] for h in race["morning"][1]["picks"]] == [False, True]

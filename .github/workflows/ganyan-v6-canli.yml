@@ -158,7 +158,7 @@ jobs:
             python -u scripts/run_virtual_bayi.py --main-db data/ganyan.db --state-db state/forward_v5.db settle | tee -a state/forward_v5.log || true
             python -u scripts/run_virtual_bayi.py --main-db data/ganyan.db --state-db state/forward_v5.db place-b --date "$TODAY" --morning-db state/vb_morning.db --model-cache-dir data/forward_models | tee -a state/forward_v5.log || true
             python scripts/run_virtual_bayi.py --state-db state/forward_v5.db report --out state/VIRTUAL_BAYI.md || true
-            python scripts/send_whatsapp_links.py --main-db data/ganyan.db --state-db state/forward_v5.db --date "$TODAY" --out state/KUPON.md --json state/KUPON.json || true
+            python scripts/send_whatsapp_links.py --main-db data/ganyan.db --state-db state/forward_v5.db --date "$TODAY" --out state/KUPON.md --json state/KUPON.json --fetch-program || true
 
             echo "$TODAY" > state/last_daily_update.txt
             push_state "v6 günlük güncelleme ${TODAY}"
@@ -218,7 +218,7 @@ jobs:
             if [ "$AFTER_N" -gt "$BEFORE_N" ] || [ "$NEW_RESULTS" = "0" ]; then
               # Sanal bayi canlı tavsiyeleri + WhatsApp link sayfası (kağıt üstü; hata tahmin akışını durdurmaz).
               python -u scripts/run_virtual_bayi.py --main-db data/ganyan.db --state-db state/forward_v5.db place-live --date "$TODAY" | tee -a state/forward_v5.log || true
-              python scripts/send_whatsapp_links.py --main-db data/ganyan.db --state-db state/forward_v5.db --date "$TODAY" --out state/KUPON.md --json state/KUPON.json || true
+              python scripts/send_whatsapp_links.py --main-db data/ganyan.db --state-db state/forward_v5.db --date "$TODAY" --out state/KUPON.md --json state/KUPON.json --fetch-program || true
               push_state "v6 tahmin $(date '+%Y-%m-%d %H:%M:%S')"
             fi
 
@@ -259,7 +259,7 @@ jobs:
             python scripts/update_daily.py --date "$TODAY" --db data/ganyan.db || true
             # Günün son koşularının tuttu/tutmadı'sı da sayfaya düşsün (A izi bahisleri yine ertesi sabah kapanır).
             python -u scripts/run_virtual_bayi.py --main-db data/ganyan.db --state-db state/forward_v5.db settle | tee -a state/forward_v5.log || true
-            python scripts/send_whatsapp_links.py --main-db data/ganyan.db --state-db state/forward_v5.db --date "$TODAY" --out state/KUPON.md --json state/KUPON.json || true
+            python scripts/send_whatsapp_links.py --main-db data/ganyan.db --state-db state/forward_v5.db --date "$TODAY" --out state/KUPON.md --json state/KUPON.json --fetch-program || true
             python scripts/forward_v5_report.py --db data/ganyan.db --forward-db state/forward_v5.db --out state/FORWARD_V5.md || true
             # Sanal bayi: günün kapanışa yakın v7/v8/v9/v10 + Track A bahislerini yerleştir ve raporu tazele.
             python -u scripts/run_virtual_bayi.py --main-db data/ganyan.db --state-db state/forward_v5.db place-a --date "$TODAY" | tee -a state/forward_v5.log || true

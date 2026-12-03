@@ -12,6 +12,7 @@ import datetime
 import json
 import sqlite3
 import sys
+import time
 import urllib.parse
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -21,6 +22,8 @@ sys.path.insert(0, str(REPO))
 
 from ganyan.kumarbaz_extra import EXTRA_TYPES, LABELS, MULTI_TYPES, program_offers  # noqa: E402
 from ganyan.kumarbaz_personas import BET, UNIT, combos_of  # noqa: E402
+from ganyan.parse_program import RACE_RE  # noqa: E402
+from ganyan.tjk import DELAY, get as tjk_get, program_csv_url  # noqa: E402
 
 TRACK_SOURCE = {"B_sabah_v10": "sabah AGF + v10_hlb", "B_sabah_fund06": "sabah AGF + fund_06"}
 # programın koşu altı satırında bu ad yoksa o koşuda bu bahis oynanamaz (çifte: "N. ÇİFTE Bu koşudan başlar")
@@ -35,6 +38,37 @@ def _offers(prog_dir, date_str):
         for no, tokens in program_offers(path).items():
             out[(city, no)] = tokens
     return out
+
+
+def _scratched(prog_dir, date_str):
+    """{(şehir, koşu no, at no)}: program CSV'sinde "(Koşmaz)" yazan atlar. DB koşu öncesinde bunu tutmaz."""
+    out = set()
+    for path in Path(prog_dir).glob(f"{date_str}_*.csv") if prog_dir else ():
+        city, race_no = path.stem[len(date_str) + 1:], None
+        for line in path.read_text(encoding="utf-8-sig", errors="replace").splitlines():
+            line = line.strip()
+            m = RACE_RE.match(line)
+            if m:
+                race_no = int(m.group(1))
+                continue
+            f = line.split(";")
+            if race_no is not None and len(f) > 2 and f[0].isdigit() and "(Koşmaz)" in f[1]:
+                out.add((city, race_no, int(f[0])))
+    return out
+
+
+def _fetch_programs(prog_dir, date_str, cities):
+    """Eksik şehirlerin program CSV'sini indirir: canlı döngü yalnız koşusu yaklaşan şehri tazelediği için sonraki
+    oturumlarda biten şehrin dosyası bulunmaz, gizleme ve koşmaz bilgisi kaybolurdu."""
+    Path(prog_dir).mkdir(parents=True, exist_ok=True)
+    for city in cities:
+        fn = Path(prog_dir) / f"{date_str}_{city}.csv"
+        if fn.exists():
+            continue
+        st, data = tjk_get(program_csv_url(date_str, city), tries=1)
+        time.sleep(DELAY)
+        if st == 200 and data:
+            fn.write_bytes(data)
 
 
 def _playable(offers, races, race_id, bet_type):
@@ -89,7 +123,8 @@ def _shown_payout(bet_type, combo, stake, payout):
     return payout / stake * UNIT.get(BET.get(bet_type), 1.0) * n
 
 
-def page_data(main_conn, state_conn, date_str, now=None, track="B_sabah_v10", live_track="C_canli_v10", offers=None):
+def page_data(main_conn, state_conn, date_str, now=None, track="B_sabah_v10", live_track="C_canli_v10", offers=None,
+              scratched=None):
     """Web sayfasının (site/index.html) okuduğu JSON: günün koşuları ve sonuçları, her koşunun bahisleri ve
     tuttu/tutmadı bilgisi, altılı ve çoklu kuponlar (ayak ayak)."""
     now = now or datetime.datetime.now(ZoneInfo("Europe/Istanbul"))
@@ -102,14 +137,35 @@ def page_data(main_conn, state_conn, date_str, now=None, track="B_sabah_v10", li
         (date_str,),
     ):
         finish.setdefault(rid, []).append((int(pos), int(pno)))
-    by_id = {
-        rid: {"id": rid, "city": city, "no": no, "post": post, "star": False, "live": [], "morning": [],
-              "result": [p for _, p in finish.get(rid, [])[:3]]}
-        for rid, city, no, post in main_conn.execute(
-            "SELECT race_id, city, race_no, post_time FROM races WHERE date = ? AND COALESCE(status, '') != 'cancelled'",
-            (date_str,),
-        )
-    }
+    names, out_db = {}, set()
+    for rid, pno, name, scr in main_conn.execute(
+        "SELECT ru.race_id, ru.prog_no, ru.name, COALESCE(ru.scratched, 0) FROM runners ru JOIN races r USING(race_id) "
+        "WHERE r.date = ? AND ru.prog_no IS NOT NULL", (date_str,),
+    ):
+        names[(rid, int(pno))] = name
+        if scr:
+            out_db.add((rid, int(pno)))
+    agf = {}          # en son AGF %
+    for rid, pno, pct in main_conn.execute(
+        "SELECT s.race_id, s.prog_no, s.agf_pct FROM agf_snapshots s JOIN races r USING(race_id) "
+        "WHERE r.date = ? AND s.agf_pct > 0 ORDER BY s.captured_at", (date_str,),
+    ):
+        agf[(rid, int(pno))] = pct
+
+    def horse(rid, pno):
+        city, no, _post = races.get(rid, ("?", None, None))
+        out = (rid, pno) in out_db or (city, no, pno) in (scratched or ())
+        return {"n": pno, "name": names.get((rid, pno)), "agf": agf.get((rid, pno)), "out": out}
+
+    by_id = {}
+    for rid, city, no, post, breed, distance, surface, cls in main_conn.execute(
+        "SELECT race_id, city, race_no, post_time, breed, distance, surface, cls FROM races "
+        "WHERE date = ? AND COALESCE(status, '') != 'cancelled'", (date_str,),
+    ):
+        info = [f"{distance} m" if distance else "", surface or "",
+                {"Ingiliz": "İngiliz", "Arap": "Arap"}.get(breed, ""), (cls or "").strip()]
+        by_id[rid] = {"id": rid, "city": city, "no": no, "post": post, "info": " · ".join(x for x in info if x),
+                      "star": False, "live": [], "morning": [], "result": [p for _, p in finish.get(rid, [])[:3]]}
     altili, multi = [], []
     rows = state_conn.execute(
         "SELECT track, persona, race_id, bet_type, combo, stake_tl, settled, win, payout_tl FROM vb_bets "
@@ -130,15 +186,25 @@ def page_data(main_conn, state_conn, date_str, now=None, track="B_sabah_v10", li
             hits = [bool(set(sel) & {p for pos, p in finish[rid] if pos <= top}) if rid in finish else None
                     for rid, sel in zip(legs, combo["selected"])]
             item = {"persona": persona, "city": first["city"], "post": first["post"], "start": first["no"],
-                    "end": races.get(legs[-1], ("?", "?", "?"))[1], "legs": combo["selected"], "hits": hits, **out}
+                    "end": races.get(legs[-1], ("?", "?", "?"))[1], "legs": combo["selected"], "hits": hits,
+                    "horses": [[horse(rid, n) for n in sel] for rid, sel in zip(legs, combo["selected"])], **out}
             if bet_type == "altili":
                 altili.append({**item, "cost": round(stake)})
             else:
                 multi.append({**item, "name": combo["bet"], "combos": combo["combos"]})
             continue
+        nums = combo["selected"] if bet_type in EXTRA_TYPES else combo
+        if bet_type == "cifte":
+            nos = [races.get(r, ("?", "?", "?"))[1] for r in legs]
+            label, picks = f"ÇİFTE ({nos[0]}-{nos[-1]}. koşu)", [horse(r, n) for r, n in zip(legs, nums)]
+        else:
+            label = BET.get(bet_type) or LABELS.get(bet_type, bet_type.upper())
+            picks = [horse(legs[0], n) for n in nums]
+        if len(picks) == 1 and picks[0]["out"]:
+            continue                            # tek atlık bahiste at koşmuyorsa oynanacak bir şey yok
         live = row_track == live_track
         first["live" if live else "morning"].append(
-            {"persona": persona, "desc": _desc(races, race_id, bet_type, combo_raw), **out}
+            {"persona": persona, "desc": _desc(races, race_id, bet_type, combo_raw), "type": label, "picks": picks, **out}
         )
         if live and persona == "Değerci Deniz":
             first["star"] = True
@@ -268,11 +334,18 @@ def main(argv=None):
     ap.add_argument("--out", help="Linkleri bu markdown dosyasına yaz")
     ap.add_argument("--json", help="Web sayfasının verisini bu dosyaya yaz")
     ap.add_argument("--prog-dir", default="data/raw/program", help="Günün program CSV'leri (açılmamış türler gizlenir)")
+    ap.add_argument("--fetch-program", action="store_true", help="Eksik program CSV'lerini TJK'dan indir")
     ap.add_argument("phones", nargs="*", help="Alıcı numaraları, 90 ile başlayan, + olmadan (boşsa WhatsApp'ta seçilir)")
     args = ap.parse_args(argv)
 
     main_conn = sqlite3.connect(args.main_db)
     state_conn = sqlite3.connect(args.state_db)
+    if args.fetch_program:
+        try:
+            _fetch_programs(args.prog_dir, args.date,
+                            sorted({city for city, _no, _post in _races(main_conn, args.date).values()}))
+        except Exception as exc:
+            print(f"[whatsapp] UYARI: program indirilemedi: {exc!r}")
     offers = _offers(args.prog_dir, args.date)
     messages = build_messages(main_conn, state_conn, args.date, args.track, offers=offers)
 
@@ -283,7 +356,8 @@ def main(argv=None):
 
     # web verisi en sonda: buradaki bir hata KUPON.md'yi engellemesin
     if args.json:
-        data = page_data(main_conn, state_conn, args.date, track=args.track, offers=offers)
+        data = page_data(main_conn, state_conn, args.date, track=args.track, offers=offers,
+                         scratched=_scratched(args.prog_dir, args.date))
         Path(args.json).write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
         print(f"[whatsapp] yazıldı: {args.json} ({len(data['races'])} koşu)")
 

@@ -4,50 +4,66 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#ecebe5">
 <title>Günün Kuponları</title>
-<script>try { const t = localStorage.getItem("tema"); if (t) document.documentElement.dataset.theme = t; } catch (e) {}</script>
+<script>try {
+  const t = localStorage.getItem("tema"); if (t) document.documentElement.dataset.theme = t;
+  const b = localStorage.getItem("boyut"); if (b) document.documentElement.dataset.size = b;
+} catch (e) {}</script>
 <style>
-:root{color-scheme:light;--bg:#f4f5f2;--card:#fff;--ink:#17211b;--soft:#5d6b62;--line:#dfe3dd;--accent:#0f7a46;--live:#c62f2f;--lose:#b5442f;--warn:#fff4d6}
-:root[data-theme=dark]{color-scheme:dark;--bg:#0f1411;--card:#18201b;--ink:#e8eee9;--soft:#9aa89f;--line:#29342d;--accent:#4cc98a;--live:#ff6b6b;--lose:#ff8f7a;--warn:#3a3117}
-@media (prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#0f1411;--card:#18201b;--ink:#e8eee9;--soft:#9aa89f;--line:#29342d;--accent:#4cc98a;--live:#ff6b6b;--lose:#ff8f7a;--warn:#3a3117}}
+:root{color-scheme:light;--bg:#ecebe5;--card:#f9f8f3;--ink:#1c231e;--soft:#4d5850;--line:#d9d6cb;--chip:#e6e3d8;--accent:#0b6b3d;--on-accent:#f9f8f3;--live:#a52a2a;--lose:#9c3a27;--warn:#f4e7bb}
+:root[data-theme=dark]{color-scheme:dark;--bg:#0d110f;--card:#151b17;--ink:#dbe3de;--soft:#9daba2;--line:#28322c;--chip:#242e28;--accent:#47b97d;--on-accent:#0d110f;--live:#ee7373;--lose:#ea8e78;--warn:#322b14}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#0d110f;--card:#151b17;--ink:#dbe3de;--soft:#9daba2;--line:#28322c;--chip:#242e28;--accent:#47b97d;--on-accent:#0d110f;--live:#ee7373;--lose:#ea8e78;--warn:#322b14}}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,sans-serif}
-main{max-width:640px;margin:0 auto;padding:16px 14px 40px}
-header{display:flex;align-items:center;justify-content:space-between;gap:12px}
-h1{font-size:20px;margin:0}
-#tema{width:40px;height:40px;flex:none;border-radius:50%;border:1px solid var(--line);background:var(--card);color:var(--ink);font-size:18px;line-height:1;cursor:pointer}
-.soft{color:var(--soft);font-size:13px}
+html{font-size:17px;-webkit-text-size-adjust:100%}
+html[data-size=big]{font-size:20px}
+body{margin:0;background:var(--bg);color:var(--ink);font:1rem/1.45 system-ui,-apple-system,sans-serif}
+main{max-width:640px;margin:0 auto;padding:14px 12px 40px}
+header{display:flex;align-items:center;gap:8px}
+h1{font-size:1.2rem;margin:0;flex:1}
+header button{width:44px;height:44px;flex:none;border-radius:50%;border:1px solid var(--line);background:var(--card);color:var(--ink);font:600 16px system-ui,sans-serif;cursor:pointer}
+header button[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}
+.soft{color:var(--soft);font-size:.83rem}
 .banner{background:var(--warn);border-radius:10px;padding:10px 12px;margin-top:12px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:12px;margin-top:10px;overflow:hidden}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;margin-top:10px;overflow:hidden}
 .hero{padding:14px;border:2px solid var(--accent)}
-.count{font-size:38px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--accent);line-height:1.15}
-nav{display:flex;gap:6px;margin-top:16px}
-nav button{flex:1;padding:9px 4px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);font:inherit}
-nav button[aria-selected=true]{background:var(--accent);border-color:var(--accent);color:var(--bg);font-weight:600}
-summary{display:flex;justify-content:space-between;gap:10px;padding:12px 14px;cursor:pointer;list-style:none}
+.count{font-size:2.5rem;font-weight:700;font-variant-numeric:tabular-nums;color:var(--accent);line-height:1.15}
+nav{display:flex;gap:6px;position:sticky;top:0;z-index:2;background:var(--bg);padding:10px 0 6px;margin-top:4px}
+nav button{flex:1;min-height:44px;padding:8px 4px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);font:inherit}
+nav button[aria-selected=true]{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:700}
+summary{display:flex;justify-content:space-between;align-items:center;gap:10px;min-height:52px;padding:12px 14px;cursor:pointer;list-style:none}
 summary::-webkit-details-marker{display:none}
 .chip{font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--soft)}
-.chip.done{color:var(--accent);font-weight:600}
+.chip.done{color:var(--accent);font-weight:700}
 .body{padding:0 14px 12px}
-.started summary{opacity:.6}
-.group{margin:8px 0 2px;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--soft)}
+.started summary{color:var(--soft)}
+.group{margin:12px 0 4px;font-size:.75rem;font-weight:700;letter-spacing:.06em;color:var(--soft)}
 .group.live{color:var(--live)}
-.bet{display:flex;justify-content:space-between;gap:12px;padding:5px 0;border-top:1px solid var(--line)}
-.pick{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:baseline;gap:2px 8px;text-align:right}
-.pick b{font-weight:600;font-variant-numeric:tabular-nums}
+.bet{padding:10px 0;border-top:1px solid var(--line)}
+.top{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+.type{font-size:.78rem;font-weight:700;letter-spacing:.04em;color:var(--soft)}
+.horses{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;margin-top:5px}
+.no{display:inline-flex;align-items:center;justify-content:center;min-width:2.1em;height:2.1em;padding:0 .4em;border-radius:9px;background:var(--chip);font-weight:800;font-variant-numeric:tabular-nums}
+.name{font-weight:650}
+.who,.names{font-size:.83rem;color:var(--soft);margin-top:4px}
+.out{text-decoration:line-through;opacity:.6}
+.warnout{color:var(--live);font-size:.78rem;font-weight:700}
 .res{font-weight:700;white-space:nowrap;font-variant-numeric:tabular-nums}
 .res.win{color:var(--accent)}
 .res.lose{color:var(--lose)}
-.res.void{color:var(--soft);font-weight:400;font-size:13px}
+.res.void{color:var(--soft);font-weight:400;font-size:.8rem}
 .coupon{padding:12px 14px}
-.legs{display:grid;grid-template-columns:auto 1fr auto;gap:3px 12px;margin-top:8px;font-variant-numeric:tabular-nums}
-.outcome{margin-top:8px}
+.legs{display:grid;grid-template-columns:auto 1fr auto;gap:8px 12px;align-items:baseline;margin-top:10px;font-variant-numeric:tabular-nums}
+.legs b{font-size:1.08rem}
+.outcome{margin-top:10px}
 footer{margin-top:22px}
 </style>
 </head>
 <body>
 <main>
-  <header><h1>Günün Kuponları</h1><button id="tema" type="button" aria-label="Açık / koyu tema">🌙</button></header>
+  <header><h1>Günün Kuponları</h1>
+    <button id="boyut" type="button" aria-label="Yazıyı büyüt">A+</button>
+    <button id="tema" type="button" aria-label="Açık / koyu tema">🌙</button></header>
   <div class="soft" id="status">Yükleniyor…</div>
   <div id="app"></div>
   <footer class="soft">✓ tutan bahis (yanında TJK'nın ilan ettiği ikramiye), ✗ tutmayan. Kağıt üstü simülasyondur, gerçek para içermez. Resmî bahisler yalnız TJK ve yetkili bayiler üzerinden oynanır.</footer>
@@ -65,7 +81,10 @@ const money = new Intl.NumberFormat("tr-TR", {minimumFractionDigits: 2, maximumF
 const dark = matchMedia("(prefers-color-scheme: dark)");
 const themeBtn = document.getElementById("tema");
 const isDark = () => (document.documentElement.dataset.theme || (dark.matches ? "dark" : "light")) === "dark";
-const themeIcon = () => { themeBtn.textContent = isDark() ? "☀️" : "🌙"; };
+const themeIcon = () => {
+  themeBtn.textContent = isDark() ? "☀️" : "🌙";
+  document.querySelector("meta[name=theme-color]").content = isDark() ? "#0d110f" : "#ecebe5";
+};
 themeBtn.onclick = () => {
   const t = isDark() ? "light" : "dark";
   document.documentElement.dataset.theme = t;
@@ -74,6 +93,15 @@ themeBtn.onclick = () => {
 };
 dark.addEventListener("change", themeIcon);
 themeIcon();
+const sizeBtn = document.getElementById("boyut");
+const sizeState = () => sizeBtn.setAttribute("aria-pressed", document.documentElement.dataset.size === "big");
+sizeBtn.onclick = () => {
+  const b = document.documentElement.dataset.size === "big" ? "" : "big";
+  document.documentElement.dataset.size = b;
+  try { localStorage.setItem("boyut", b); } catch (e) {}
+  sizeState();
+};
+sizeState();
 
 // ---------------------------------------------------------------- yardımcılar
 const today = () => new Intl.DateTimeFormat("en-CA", {timeZone: "Europe/Istanbul"}).format(new Date());
@@ -104,17 +132,44 @@ function mark(res, pay) {
 }
 
 // ---------------------------------------------------------------- koşu kartları
+const agfText = h => h.agf == null ? null : el("span", "soft", `AGF %${Math.round(h.agf)}`);
+const badge = h => el("span", h.out ? "no out" : "no", String(h.n));
+function horseLines(b) {
+  const picks = b.picks;
+  if (!picks) return [el("div", "horses", el("span", "name", b.desc))];
+  const warn = picks.filter(h => h.out).map(h => h.n);
+  const note = warn.length ? el("div", "warnout", `${warn.join(", ")} numara koşmuyor`) : null;
+  if (picks.length === 1)
+    return [el("div", "horses", badge(picks[0]), el("span", "name", picks[0].name || ""), agfText(picks[0])), note];
+  const names = picks.map(h => h.name ? el("span", h.out ? "out" : "", `${h.n} ${h.name}`) : null).filter(Boolean);
+  return [el("div", "horses", ...picks.map(badge)),
+          names.length ? el("div", "names", ...names.flatMap((n, i) => i ? [" · ", n] : [n])) : null, note];
+}
+// aynı tahmini yapan kumarbazlar tek satırda; en çok seçilen üstte
+function grouped(list) {
+  const by = new Map();
+  list.forEach(b => {
+    const key = [b.type || b.desc, (b.picks || []).map(h => h.n).join("-"), b.res, b.pay].join("|");
+    if (!by.has(key)) by.set(key, {...b, who: []});
+    by.get(key).who.push(b.persona);
+  });
+  return [...by.values()].sort((x, y) => y.who.length - x.who.length);
+}
 function bets(title, list, cls) {
   if (!list.length) return [];
   return [el("div", "group " + cls, title),
-          ...list.map(b => el("div", "bet", el("span", "", b.persona), el("span", "pick", el("b", "", b.desc), mark(b.res, b.pay))))];
+          ...grouped(list).map(g => el("div", "bet",
+            el("div", "top", el("span", "type", (g.type || "") + (g.who.length > 1 ? ` · ${g.who.length} kişi` : "")), mark(g.res, g.pay)),
+            ...horseLines(g),
+            el("div", "who", g.who.join(", "))))];
 }
 function raceBody(r) {
-  const parts = [...bets((r.star ? "⭐ " : "") + "Canlı tavsiye", r.live, "live"), ...bets("Sabah kuponu", r.morning, "")];
-  if ((r.result || []).length) parts.unshift(el("div", "soft", `Sonuç: ${r.result.join(" - ")}`));
+  const parts = [...bets((r.star ? "⭐ " : "") + "CANLI TAVSİYE", r.live, "live"), ...bets("SABAH KUPONU", r.morning, "")];
+  if ((r.result || []).length) parts.unshift(el("div", "name", `Sonuç: ${r.result.join(" - ")}`));
   else if (!r.live.length && startMs(r.post) > Date.now())
     parts.unshift(el("div", "soft", "Canlı tavsiye koşudan yaklaşık 7 dakika önce gelecek."));
   if (!parts.length) parts.push(el("div", "soft", "Bu koşu için kayıtlı bahis yok."));
+  if (r.info) parts.unshift(el("div", "soft", r.info));
   return parts;
 }
 function raceChip(r) {
@@ -138,9 +193,16 @@ function raceCard(r) {
 function coupon(c, title) {
   const hits = c.hits || [];
   const grid = el("div", "legs");
-  c.legs.forEach((sel, i) => grid.append(
-    el("span", "soft", `${c.start + i}. koşu`), el("b", "", sel.join(" - ")),
-    hits[i] == null ? el("span", "") : el("span", hits[i] ? "res win" : "res lose", hits[i] ? "✓" : "✗")));
+  c.legs.forEach((sel, i) => {
+    const horses = (c.horses || [])[i] || sel.map(n => ({n}));
+    const nums = el("b", "", ...horses.flatMap((h, j) => [j ? " - " : "", el("span", h.out ? "out" : "", String(h.n))]));
+    const gone = horses.filter(h => h.out).map(h => h.n);
+    const cell = el("div", "", nums,
+      horses.length === 1 && horses[0].name ? el("span", "soft", ` ${horses[0].name}`) : null,
+      gone.length ? el("div", "warnout", `${gone.join(", ")} numara koşmuyor`) : null);
+    grid.append(el("span", "soft", `${c.start + i}. koşu`), cell,
+      hits[i] == null ? el("span", "") : el("span", hits[i] ? "res win" : "res lose", hits[i] ? "✓" : "✗"));
+  });
   const decided = hits.filter(h => h != null), ok = decided.filter(Boolean).length;
   const outcome =
     c.res === "win" ? el("div", "outcome res win", `✓ Tuttu${c.pay != null ? ` · ikramiye ${money.format(c.pay)} TL` : ""}`)
