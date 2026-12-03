@@ -226,6 +226,10 @@ function draw() {
   if (data.date !== today()) {
     app.append(el("div", "banner", `Bugünün kuponları henüz hazır değil (genellikle 10:40 civarında gelir). Aşağıda ${trDate(data.date)} günü ve sonuçları var.`));
   } else {
+    // sabah önce yalnız koşu saatleri gelir; kuponlar günlük güncelleme bitince eklenir
+    const ready = data.altili.length || data.multi.length || data.races.some(r => r.morning.length);
+    if (!ready && Date.now() < Date.parse(`${data.date}T12:00:00+03:00`))
+      app.append(el("div", "banner", "Sabah kuponları hazırlanıyor, genellikle 10:40 civarında gelir."));
     const next = nextRace();
     if (next)
       app.append(el("section", "card hero", el("div", "soft", `Sıradaki koşu · ${next.post} · ${raceName(next)}`),
