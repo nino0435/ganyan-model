@@ -19,10 +19,34 @@ from zoneinfo import ZoneInfo
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
-from ganyan.kumarbaz_extra import EXTRA_TYPES, LABELS, MULTI_TYPES  # noqa: E402
+from ganyan.kumarbaz_extra import EXTRA_TYPES, LABELS, MULTI_TYPES, program_offers  # noqa: E402
 from ganyan.kumarbaz_personas import BET, UNIT, combos_of  # noqa: E402
 
 TRACK_SOURCE = {"B_sabah_v10": "sabah AGF + v10_hlb", "B_sabah_fund06": "sabah AGF + fund_06"}
+# programın koşu altı satırında bu ad yoksa o koşuda bu bahis oynanamaz (çifte: "N. ÇİFTE Bu koşudan başlar")
+OFFER_TOKEN = {"ganyan": "GANYAN", "plase": "PLASE", "ikili": "İKİLİ", "sirali": "SIRALI İKİLİ", "uclu": "ÜÇLÜ BAHİS"}
+
+
+def _offers(prog_dir, date_str):
+    """{(şehir, koşu no): [bahis adı]} — günün program CSV'lerinden; dosya yoksa boş, yani hiçbir şey gizlenmez."""
+    out = {}
+    for path in Path(prog_dir).glob(f"{date_str}_*.csv") if prog_dir else ():
+        city = path.stem[len(date_str) + 1:]
+        for no, tokens in program_offers(path).items():
+            out[(city, no)] = tokens
+    return out
+
+
+def _playable(offers, races, race_id, bet_type):
+    """Bahis türü o koşuda açık mı. Kumarbaz kuralları geçmiş testlerle aynı kalsın diye seçim değişmez; açılmamış
+    türdeki tavsiye (sonucu "sayılmadı" olur) yalnız sayfada ve WhatsApp metninde gösterilmez. Bilinmiyorsa açık say."""
+    city, no, _post = races.get(race_id.split("|")[0], (None, None, None))
+    tokens = offers.get((city, no))
+    if tokens is None:
+        return True
+    if bet_type == "cifte":
+        return any(t.endswith("ÇİFTE Bu koşudan başlar") for t in tokens)
+    return OFFER_TOKEN.get(bet_type) in (None, *tokens)
 
 
 def _races(main_conn, date_str):
@@ -65,7 +89,7 @@ def _shown_payout(bet_type, combo, stake, payout):
     return payout / stake * UNIT.get(BET.get(bet_type), 1.0) * n
 
 
-def page_data(main_conn, state_conn, date_str, now=None, track="B_sabah_v10", live_track="C_canli_v10"):
+def page_data(main_conn, state_conn, date_str, now=None, track="B_sabah_v10", live_track="C_canli_v10", offers=None):
     """Web sayfasının (site/index.html) okuduğu JSON: günün koşuları ve sonuçları, her koşunun bahisleri ve
     tuttu/tutmadı bilgisi, altılı ve çoklu kuponlar (ayak ayak)."""
     now = now or datetime.datetime.now(ZoneInfo("Europe/Istanbul"))
@@ -95,7 +119,7 @@ def page_data(main_conn, state_conn, date_str, now=None, track="B_sabah_v10", li
     for row_track, persona, race_id, bet_type, combo_raw, stake, settled, win, payout in rows:
         legs = race_id.split("|")
         first = by_id.get(legs[0])
-        if first is None:
+        if first is None or not _playable(offers or {}, races, race_id, bet_type):
             continue
         combo = json.loads(combo_raw)
         res = None if not settled else "void" if win is None else "win" if win else "lose"
@@ -127,7 +151,7 @@ def page_data(main_conn, state_conn, date_str, now=None, track="B_sabah_v10", li
         "multi": sorted(multi, key=order),
     }
 
-def build_messages(main_conn, state_conn, date_str, track):
+def build_messages(main_conn, state_conn, date_str, track, offers=None):
     rows = state_conn.execute(
         "SELECT persona, race_id, bet_type, combo, stake_tl FROM vb_bets "
         "WHERE track = ? AND (race_id LIKE ? OR race_id LIKE ?) ORDER BY persona",
@@ -140,6 +164,8 @@ def build_messages(main_conn, state_conn, date_str, track):
     multi = {}          # şehir -> kumarbaz -> [(ilk ayak, satır)]
     for persona, race_id, bet_type, combo_raw, stake in rows:
         first_rid = race_id.split("|")[0]
+        if not _playable(offers or {}, races, race_id, bet_type):
+            continue
         if bet_type in MULTI_TYPES:
             city, start, _ = races.get(first_rid, ("?", 0, "?"))
             combo = json.loads(combo_raw)
@@ -193,7 +219,7 @@ def build_messages(main_conn, state_conn, date_str, track):
     return messages
 
 
-def build_live_messages(main_conn, state_conn, date_str, track="C_canli_v10"):
+def build_live_messages(main_conn, state_conn, date_str, track="C_canli_v10", offers=None):
     """Koşu başına bir mesaj, en yeni koşu en üstte. ⭐: Değerci Deniz'in oynadığı (model kalabalıktan
     belirgin ayrıştığı) koşu."""
     rows = state_conn.execute(
@@ -203,6 +229,8 @@ def build_live_messages(main_conn, state_conn, date_str, track="C_canli_v10"):
     races = _races(main_conn, date_str)
     by_race = {}
     for race_id, persona, bet_type, combo_raw in rows:
+        if not _playable(offers or {}, races, race_id, bet_type):
+            continue
         by_race.setdefault(race_id, []).append((persona, _format_combo(bet_type, combo_raw)))
 
     messages = []
@@ -239,21 +267,23 @@ def main(argv=None):
     ap.add_argument("--track", default="B_sabah_v10")
     ap.add_argument("--out", help="Linkleri bu markdown dosyasına yaz")
     ap.add_argument("--json", help="Web sayfasının verisini bu dosyaya yaz")
+    ap.add_argument("--prog-dir", default="data/raw/program", help="Günün program CSV'leri (açılmamış türler gizlenir)")
     ap.add_argument("phones", nargs="*", help="Alıcı numaraları, 90 ile başlayan, + olmadan (boşsa WhatsApp'ta seçilir)")
     args = ap.parse_args(argv)
 
     main_conn = sqlite3.connect(args.main_db)
     state_conn = sqlite3.connect(args.state_db)
-    messages = build_messages(main_conn, state_conn, args.date, args.track)
+    offers = _offers(args.prog_dir, args.date)
+    messages = build_messages(main_conn, state_conn, args.date, args.track, offers=offers)
 
     if args.out:
-        page = build_live_messages(main_conn, state_conn, args.date) + messages
+        page = build_live_messages(main_conn, state_conn, args.date, offers=offers) + messages
         Path(args.out).write_text(markdown(args.date, page), encoding="utf-8")
         print(f"[whatsapp] yazıldı: {args.out} ({len(page)} mesaj)")
 
     # web verisi en sonda: buradaki bir hata KUPON.md'yi engellemesin
     if args.json:
-        data = page_data(main_conn, state_conn, args.date, track=args.track)
+        data = page_data(main_conn, state_conn, args.date, track=args.track, offers=offers)
         Path(args.json).write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
         print(f"[whatsapp] yazıldı: {args.json} ({len(data['races'])} koşu)")
 

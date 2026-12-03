@@ -895,3 +895,46 @@ def test_live_results_write_only_decided_races_settle_and_mark_page(tmp_path, mo
     assert d["races"][0]["result"] == [1, 2]
     assert d["races"][0]["live"] == [{"persona": "Mantıklı Mehmet", "desc": "GANYAN: 1", "res": "win", "pay": 2.5}]
     assert d["races"][1]["morning"][0]["res"] is None and d["races"][1]["result"] == []
+
+
+def test_unplayable_tips_hidden_on_page_and_whatsapp(tmp_path):
+    """Koşuda açılmamış türdeki tavsiye sayfada ve WhatsApp metninde görünmez; program dosyası yoksa hiçbiri gizlenmez."""
+    from scripts import send_whatsapp_links as wl
+
+    date = "2026-09-01"
+    main = sqlite3.connect(":memory:")
+    _main_db().backup(main)
+    for no in (1, 2, 3):
+        _add_race(main, f"{date}_Adana_{no}", date, "Adana", no, f"1{3 + no}:00", "scheduled", [(1, f"h{no}", None, None, 0)])
+    state = sqlite3.connect(":memory:")
+    vb.ensure_schema(state)
+
+    def rid(*nos):
+        return "|".join(f"{date}_Adana_{n}" for n in nos)
+
+    for track, persona, race_id, bet_type, combo in (
+        ("B_sabah_v10", "Plase Pınar", rid(1), "plase", "[1]"),          # 1. koşuda plase yok -> gizli
+        ("B_sabah_v10", "Mantıklı Mehmet", rid(1), "ganyan", "[1]"),
+        ("B_sabah_v10", "Çifte Çağla", rid(1, 2), "cifte", "[1, 1]"),     # 1. çifte 1. koşudan başlar
+        ("B_sabah_v10", "Çifte Çağla", rid(2, 3), "cifte", "[1, 1]"),     # 2. koşudan çifte başlamaz -> gizli
+        ("B_sabah_v10", "Plase Pınar", rid(2), "plase", "[1]"),
+        ("C_canli_v10", "Üçlü Ümit", rid(2), "uclu", "[1, 2, 3]"),        # 2. koşuda üçlü yok -> gizli
+        ("C_canli_v10", "Plase Pınar", rid(2), "plase", "[1]"),
+    ):
+        state.execute("INSERT INTO vb_bets (track, persona, race_id, bet_type, combo, stake_tl, placed_at) "
+                      "VALUES (?,?,?,?,?,50.0,'t0')", (track, persona, race_id, bet_type, combo))
+    (tmp_path / f"{date}_Adana.csv").write_text(
+        "1. Kosu : 14.00;X\n1. ÇİFTE Bu koşudan başlar;GANYAN;İKİLİ;SIRALI İKİLİ\n"
+        "2. Kosu : 15.00;X\nGANYAN;İKİLİ;PLASE\n3. Kosu : 16.00;X\nGANYAN;İKİLİ;PLASE\n", encoding="utf-8")
+    offers = wl._offers(tmp_path, date)
+
+    d = wl.page_data(main, state, date, offers=offers)
+    shown = {(r["no"], b["persona"]) for r in d["races"] for b in r["live"] + r["morning"]}
+    assert shown == {(1, "Mantıklı Mehmet"), (1, "Çifte Çağla"), (2, "Plase Pınar")}
+    morning = "\n".join(t for t, _ in wl.build_messages(main, state, date, "B_sabah_v10", offers=offers))
+    assert "PLASE: 1" in morning and morning.count("Plase Pınar") == 1 and morning.count("ÇİFTE") == 1
+    live = "\n".join(t for t, _ in wl.build_live_messages(main, state, date, offers=offers))
+    assert "Plase Pınar" in live and "Üçlü Ümit" not in live
+
+    d = wl.page_data(main, state, date, offers=wl._offers(tmp_path / "yok", date))
+    assert sum(len(r["live"]) + len(r["morning"]) for r in d["races"]) == 7
