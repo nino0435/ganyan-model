@@ -8,11 +8,13 @@ Kullanım:
     (numara verilmezse link açılınca kişi/grup WhatsApp'ta seçilir; --out ile linkler dosyaya yazılır)
 """
 import argparse
+import datetime
 import json
 import sqlite3
 import sys
 import urllib.parse
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
@@ -41,6 +43,62 @@ def _format_combo(bet_type, combo_raw):
     label = BET.get(bet_type) or LABELS.get(bet_type, bet_type.upper())
     nums = "-".join(str(n) for n in (combo["selected"] if bet_type in EXTRA_TYPES else combo))
     return f"{label}: {nums}"
+
+
+def _desc(races, race_id, bet_type, combo_raw):
+    """Tek koşuya yazılan bahsin metni (çifte ilk ayağın altında, iki koşu numarasıyla)."""
+    if bet_type != "cifte" or "|" not in race_id:
+        return _format_combo(bet_type, combo_raw)
+    nos = [races.get(r, ("?", "?", "?"))[1] for r in race_id.split("|")]
+    combo = json.loads(combo_raw)
+    return f"ÇİFTE ({nos[0]}-{nos[1]}. koşu): {combo[0]}-{combo[1]}"
+
+
+def page_data(main_conn, state_conn, date_str, now=None, track="B_sabah_v10", live_track="C_canli_v10"):
+    """Web sayfasının (site/index.html) okuduğu JSON: günün koşuları, her koşunun bahisleri, altılı ve çoklu."""
+    now = now or datetime.datetime.now(ZoneInfo("Europe/Istanbul"))
+    races = _races(main_conn, date_str)
+    by_id = {
+        rid: {"id": rid, "city": city, "no": no, "post": post, "star": False, "live": [], "morning": []}
+        for rid, city, no, post in main_conn.execute(
+            "SELECT race_id, city, race_no, post_time FROM races WHERE date = ? AND COALESCE(status, '') != 'cancelled'",
+            (date_str,),
+        )
+    }
+    altili, multi = [], []
+    rows = state_conn.execute(
+        "SELECT track, persona, race_id, bet_type, combo, stake_tl FROM vb_bets "
+        "WHERE track IN (?, ?) AND race_id LIKE ? ORDER BY id",
+        (track, live_track, f"{date_str}%"),
+    )
+    for row_track, persona, race_id, bet_type, combo_raw, stake in rows:
+        legs = race_id.split("|")
+        first = by_id.get(legs[0])
+        if first is None:
+            continue
+        if bet_type == "altili" or bet_type in MULTI_TYPES:
+            combo = json.loads(combo_raw)
+            item = {"persona": persona, "city": first["city"], "post": first["post"], "start": first["no"],
+                    "end": races.get(legs[-1], ("?", "?", "?"))[1], "legs": combo["selected"]}
+            if bet_type == "altili":
+                altili.append({**item, "cost": round(stake)})
+            else:
+                multi.append({**item, "name": combo["bet"], "combos": combo["combos"]})
+            continue
+        live = row_track == live_track
+        first["live" if live else "morning"].append(
+            {"persona": persona, "desc": _desc(races, race_id, bet_type, combo_raw)}
+        )
+        if live and persona == "Değerci Deniz":
+            first["star"] = True
+    order = lambda x: (x["post"] or "99:99", x["city"], x["start"])
+    return {
+        "date": date_str,
+        "generated_at": now.isoformat(timespec="seconds"),
+        "races": sorted(by_id.values(), key=lambda r: (r["post"] or "99:99", r["city"], r["no"])),
+        "altili": sorted(altili, key=order),
+        "multi": sorted(multi, key=order),
+    }
 
 
 def build_messages(main_conn, state_conn, date_str, track):
@@ -72,13 +130,7 @@ def build_messages(main_conn, state_conn, date_str, track):
             )
             continue
         city, race_no, post_time = races.get(first_rid, ("?", "?", "?"))
-        if bet_type == "cifte" and "|" in race_id:
-            second_rid = race_id.split("|")[1]
-            race_no2 = races.get(second_rid, ("?", "?", "?"))[1]
-            combo = json.loads(combo_raw)
-            desc = f"ÇİFTE ({race_no}-{race_no2}. koşu): {combo[0]}-{combo[1]}"
-        else:
-            desc = _format_combo(bet_type, combo_raw)
+        desc = _desc(races, race_id, bet_type, combo_raw)
         by_city.setdefault(city, {}).setdefault((race_no, post_time), []).append(
             f"{persona}: {desc}"
         )
@@ -160,12 +212,18 @@ def main(argv=None):
     ap.add_argument("--date", required=True)
     ap.add_argument("--track", default="B_sabah_v10")
     ap.add_argument("--out", help="Linkleri bu markdown dosyasına yaz")
+    ap.add_argument("--json", help="Web sayfasının verisini bu dosyaya yaz")
     ap.add_argument("phones", nargs="*", help="Alıcı numaraları, 90 ile başlayan, + olmadan (boşsa WhatsApp'ta seçilir)")
     args = ap.parse_args(argv)
 
     main_conn = sqlite3.connect(args.main_db)
     state_conn = sqlite3.connect(args.state_db)
     messages = build_messages(main_conn, state_conn, args.date, args.track)
+
+    if args.json:
+        data = page_data(main_conn, state_conn, args.date, track=args.track)
+        Path(args.json).write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        print(f"[whatsapp] yazıldı: {args.json} ({len(data['races'])} koşu)")
 
     if args.out:
         page = build_live_messages(main_conn, state_conn, args.date) + messages

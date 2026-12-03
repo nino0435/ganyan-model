@@ -107,7 +107,7 @@ jobs:
             if [ -f state/forward_v5.log ] && [ "$(wc -l < state/forward_v5.log)" -gt 2500 ]; then
               tail -n 2000 state/forward_v5.log > state/forward_v5.log.tmp && mv state/forward_v5.log.tmp state/forward_v5.log
             fi
-            for f in forward_v5.db FORWARD_V5.md forward_v5.log last_daily_update.txt VIRTUAL_BAYI.md KUPON.md; do
+            for f in forward_v5.db FORWARD_V5.md forward_v5.log last_daily_update.txt VIRTUAL_BAYI.md KUPON.md KUPON.json; do
               [ -f "state/$f" ] && git -C state add -f "$f"
             done
             if git -C state diff --cached --quiet; then
@@ -158,7 +158,7 @@ jobs:
             python -u scripts/run_virtual_bayi.py --main-db data/ganyan.db --state-db state/forward_v5.db settle | tee -a state/forward_v5.log || true
             python -u scripts/run_virtual_bayi.py --main-db data/ganyan.db --state-db state/forward_v5.db place-b --date "$TODAY" --morning-db state/vb_morning.db --model-cache-dir data/forward_models | tee -a state/forward_v5.log || true
             python scripts/run_virtual_bayi.py --state-db state/forward_v5.db report --out state/VIRTUAL_BAYI.md || true
-            python scripts/send_whatsapp_links.py --main-db data/ganyan.db --state-db state/forward_v5.db --date "$TODAY" --out state/KUPON.md || true
+            python scripts/send_whatsapp_links.py --main-db data/ganyan.db --state-db state/forward_v5.db --date "$TODAY" --out state/KUPON.md --json state/KUPON.json || true
 
             echo "$TODAY" > state/last_daily_update.txt
             push_state "v6 günlük güncelleme ${TODAY}"
@@ -214,7 +214,7 @@ jobs:
             if [ "$AFTER_N" -gt "$BEFORE_N" ]; then
               # Sanal bayi canlı tavsiyeleri + WhatsApp link sayfası (kağıt üstü; hata tahmin akışını durdurmaz).
               python -u scripts/run_virtual_bayi.py --main-db data/ganyan.db --state-db state/forward_v5.db place-live --date "$TODAY" | tee -a state/forward_v5.log || true
-              python scripts/send_whatsapp_links.py --main-db data/ganyan.db --state-db state/forward_v5.db --date "$TODAY" --out state/KUPON.md || true
+              python scripts/send_whatsapp_links.py --main-db data/ganyan.db --state-db state/forward_v5.db --date "$TODAY" --out state/KUPON.md --json state/KUPON.json || true
               push_state "v6 tahmin $(date '+%Y-%m-%d %H:%M:%S')"
             fi
 

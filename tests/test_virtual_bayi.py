@@ -795,3 +795,35 @@ def test_extra_bet_types_parse_place_settle_and_page(tmp_path):
     for name in ("3'LÜ GANYAN", "4'LÜ GANYAN", "5'Lİ GANYAN", "7'Lİ GANYAN", "7'Lİ PLASE", "PLASE İKİLİ",
                  "SIRALI 5 Lİ BAHİS", "TABELA BAHİS SIRASIZ"):
         assert name in page
+
+
+def test_web_page_json_has_post_times_live_tip_and_coupons(tmp_path):
+    from scripts import send_whatsapp_links as wl
+
+    date = "2026-07-01"
+    main = sqlite3.connect(str(tmp_path / "main.db"))
+    _main_db().backup(main)
+    for no in (1, 2, 3):
+        _add_race(main, f"{date}_Adana_{no}", date, "Adana", no, f"1{3 + no}:00", "scheduled", [(1, f"h{no}", None, None, 0)])
+    main.close()
+    state = sqlite3.connect(str(tmp_path / "state.db"))
+    vb.ensure_schema(state)
+    three = f"{date}_Adana_1|{date}_Adana_2|{date}_Adana_3"
+    for track, persona, rid, bet_type, combo, stake in (
+        ("C_canli_v10", "Değerci Deniz", f"{date}_Adana_2", "ganyan", "[1]", 50.0),
+        ("B_sabah_v10", "Çifte Çağla", f"{date}_Adana_1|{date}_Adana_2", "cifte", "[1, 1]", 50.0),
+        ("B_sabah_v10", "Altılı Ayşe", three, "g3", '{"bet": "1. 3\'LÜ GANYAN", "selected": [[1], [1], [1]], "combos": 1}', 0.0),
+        ("A_kapanis_v10", "Mantıklı Mehmet", f"{date}_Adana_1", "ganyan", "[1]", 50.0),
+    ):
+        state.execute("INSERT INTO vb_bets (track, persona, race_id, bet_type, combo, stake_tl, placed_at) "
+                      "VALUES (?,?,?,?,?,?,'t0')", (track, persona, rid, bet_type, combo, stake))
+    state.commit()
+    state.close()
+    out = tmp_path / "k.json"
+    wl.main(["--main-db", str(tmp_path / "main.db"), "--state-db", str(tmp_path / "state.db"), "--date", date,
+             "--out", str(tmp_path / "k.md"), "--json", str(out)])
+    d = json.loads(out.read_text(encoding="utf-8"))
+    assert [r["post"] for r in d["races"]] == ["14:00", "15:00", "16:00"]
+    assert d["races"][1]["star"] and d["races"][1]["live"][0]["persona"] == "Değerci Deniz"
+    assert d["races"][0]["morning"] == [{"persona": "Çifte Çağla", "desc": "ÇİFTE (1-2. koşu): 1-1"}]  # A izi yok
+    assert d["multi"][0]["name"] == "1. 3'LÜ GANYAN" and d["multi"][0]["end"] == 3
