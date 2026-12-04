@@ -1326,3 +1326,9 @@
 [virtual_bayi] live-results: 1 koşunun sonucu yazıldı
 [virtual_bayi] settle: 24 bahis sonuçlandı, 1 boş (oynanmamış) sayıldı
 [virtual_bayi] place-live: 0 yeni bahis (C_canli_v10)
+[18:25:48] v7_tcjp: 1 koşu için 9 tahmin yazıldı [İzmir 18:30 (mtp=7.8m, S=89%, G=100%)]
+[18:25:48] v8_an: 1 koşu için 9 tahmin yazıldı [İzmir 18:30 (mtp=7.8m, S=89%, G=100%)]
+[18:25:48] v9_kssb: 1 koşu için 9 tahmin yazıldı [İzmir 18:30 (mtp=7.8m, S=89%, G=100%)]
+[18:25:48] v10_hlb: 1 koşu için 9 tahmin yazıldı [İzmir 18:30 (mtp=7.8m, S=89%, G=100%)]
+[18:25:48] fund_06: 1 koşu için 9 tahmin yazıldı [İzmir 18:30 (mtp=7.8m, S=89%, G=100%)]
+[virtual_bayi] place-live: 11 yeni bahis (C_canli_v10)
