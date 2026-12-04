@@ -1261,3 +1261,12 @@
 [virtual_bayi] place-b (B_sabah_v10): 15 koşu, 61 yeni bahis
 [virtual_bayi] place-b (B_sabah_v10): 33 diğer tür bahsi
 [10:37:55] Canlı döngü aktif (bitiş epoch=1796380980)
+[13:45:47] Canlı döngü aktif (bitiş epoch=1796394780)
+[15:26:42] v7_tcjp: 1 koşu için 10 tahmin yazıldı [Antalya 15:30 (mtp=7.2m, S=80%, G=80%)]
+[15:26:42] v8_an: 1 koşu için 10 tahmin yazıldı [Antalya 15:30 (mtp=7.2m, S=80%, G=80%)]
+[15:26:42] v9_kssb: 1 koşu için 10 tahmin yazıldı [Antalya 15:30 (mtp=7.2m, S=80%, G=80%)]
+[15:26:42] v10_hlb: 1 koşu için 10 tahmin yazıldı [Antalya 15:30 (mtp=7.2m, S=80%, G=80%)]
+[15:26:42] fund_06: 1 koşu için 10 tahmin yazıldı [Antalya 15:30 (mtp=7.2m, S=80%, G=80%)]
+[virtual_bayi] live-results: 1 koşunun sonucu yazıldı
+[virtual_bayi] settle: 0 bahis sonuçlandı, 0 boş (oynanmamış) sayıldı
+[virtual_bayi] place-live: 12 yeni bahis (C_canli_v10)
