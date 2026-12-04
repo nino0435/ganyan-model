@@ -123,6 +123,42 @@ def _shown_payout(bet_type, combo, stake, payout):
     return payout / stake * UNIT.get(BET.get(bet_type), 1.0) * n
 
 
+def _scorecard(state_conn, tracks):
+    """Gün gün karne: sayfadaki iki izin sonuçlanan paralı bahisleri. Parasız ek türler ve sayılmayanlar girmez.
+
+    "best": günün en çok kazandıran tek tahmini (aynı tahmini yapan kumarbazlar toplanır); net tek vuruşa
+    dayanıyorsa okuyan görsün."""
+    days, wins = {}, {}
+    rows = state_conn.execute(
+        "SELECT track, race_id, bet_type, combo, stake_tl, settled, win, payout_tl FROM vb_bets "
+        f"WHERE track IN (?, ?) AND bet_type NOT IN ({','.join('?' * len(EXTRA_TYPES))})",
+        (*tracks, *EXTRA_TYPES),
+    )
+    for track, race_id, bet_type, combo, stake, settled, win, payout in rows:
+        if settled and win is None:
+            continue
+        kind = "morning" if track == tracks[0] else "live"
+        date = race_id[:10]
+        s = days.setdefault(date, {}).setdefault(kind, {"n": 0, "hit": 0, "stake": 0.0, "ret": 0.0, "wait": 0})
+        if not settled:
+            s["wait"] += 1
+            continue
+        s["n"] += 1
+        s["hit"] += win
+        s["stake"] += stake
+        s["ret"] += payout or 0.0
+        if win:
+            key = (date, kind, race_id.split("|")[0], bet_type, combo)
+            wins[key] = wins.get(key, 0.0) + (payout or 0.0) - stake
+    for (date, kind, rid, bet_type, _combo), net in wins.items():
+        s = days[date][kind]
+        if net > s.get("best", {}).get("net", 0):
+            city, no = rid[11:].rsplit("_", 1)
+            label = "ALTILI" if bet_type == "altili" else BET.get(bet_type, bet_type.upper())
+            s["best"] = {"label": f"{city} {no}. koşu {label}", "net": net}
+    return [{"date": d, **days[d]} for d in sorted(days, reverse=True)]
+
+
 def page_data(main_conn, state_conn, date_str, now=None, track="B_sabah_v10", live_track="C_canli_v10", offers=None,
               scratched=None):
     """Web sayfasının (site/index.html) okuduğu JSON: günün koşuları ve sonuçları, her koşunun bahisleri ve
@@ -215,6 +251,7 @@ def page_data(main_conn, state_conn, date_str, now=None, track="B_sabah_v10", li
         "races": sorted(by_id.values(), key=lambda r: (r["post"] or "99:99", r["city"], r["no"])),
         "altili": sorted(altili, key=order),
         "multi": sorted(multi, key=order),
+        "karne": _scorecard(state_conn, (track, live_track)),
     }
 
 def build_messages(main_conn, state_conn, date_str, track, offers=None):

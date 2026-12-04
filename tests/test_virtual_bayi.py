@@ -836,6 +836,34 @@ def test_web_page_json_has_post_times_live_tip_and_coupons(tmp_path):
     assert d["multi"][0]["hits"] == [None, None, None] and d["races"][0]["result"] == []
 
 
+def test_page_scorecard_counts_only_paid_settled_page_tracks(tmp_path):
+    """Karne: sabah + canlı izlerin paralı bahisleri gün gün; ek türler, sayılmayanlar ve A izi girmez."""
+    from scripts import send_whatsapp_links as wl
+
+    state = sqlite3.connect(str(tmp_path / "state.db"))
+    vb.ensure_schema(state)
+    day, rid = "2026-07-02", "2026-07-02_Adana_1"
+    for track, persona, bet_type, race_id, stake, settled, win, payout in (
+        ("B_sabah_v10", "Değerci Deniz", "ganyan", rid, 50.0, 1, 1, 400.0),
+        ("B_sabah_v10", "Stratejik Selin", "ganyan", rid, 60.0, 1, 1, 480.0),     # aynı tahmin: tek vuruş
+        ("B_sabah_v10", "Temkinli Tarık", "plase", rid, 50.0, 1, 0, 0.0),
+        ("B_sabah_v10", "Dengeli Derya", "plase", rid, 50.0, 1, None, None),      # sayılmadı
+        ("B_sabah_v10", "Altılı Ayşe", "g3", rid, 0.0, 1, 1, 900.0),              # parasız ek tür
+        ("C_canli_v10", "Temkinli Tarık", "ganyan", rid, 50.0, 0, None, None),    # bekliyor
+        ("A_kapanis_v10", "Temkinli Tarık", "ganyan", rid, 50.0, 1, 1, 999.0),
+        ("C_canli_v10", "Temkinli Tarık", "ganyan", "2026-07-01_Adana_2", 50.0, 1, 0, 0.0),
+    ):
+        state.execute("INSERT INTO vb_bets (track, persona, race_id, bet_type, combo, stake_tl, placed_at, settled, win, "
+                      "payout_tl) VALUES (?,?,?,?,'[1]',?,'t0',?,?,?)",
+                      (track, persona, race_id, bet_type, stake, settled, win, payout))
+    new, old = wl._scorecard(state, ("B_sabah_v10", "C_canli_v10"))
+    assert (new["date"], old["date"]) == (day, "2026-07-01")
+    assert new["morning"] == {"n": 3, "hit": 2, "stake": 160.0, "ret": 880.0, "wait": 0,
+                              "best": {"label": "Adana 1. koşu GANYAN", "net": 770.0}}
+    assert new["live"] == {"n": 0, "hit": 0, "stake": 0.0, "ret": 0.0, "wait": 1}
+    assert "morning" not in old and old["live"]["n"] == 1 and "best" not in old["live"]
+
+
 def test_live_results_write_only_decided_races_settle_and_mark_page(tmp_path, monkeypatch):
     """Gün içi sonuç: yalnız kazananı ve ikramiyesi yazılmış koşu yazılır (kısmi dosyadaki kazanansız koşu iptal
     sayılmaz), bahis kapanır, sayfa verisinde sonuç, tuttu ve ikramiye görünür."""

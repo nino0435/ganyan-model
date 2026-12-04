@@ -216,6 +216,36 @@ function coupon(c, title) {
   return d;
 }
 
+// ---------------------------------------------------------------- karne (gün gün başarı)
+const whole = new Intl.NumberFormat("tr-TR", {maximumFractionDigits: 0});
+const signed = n => `${Math.round(n) > 0 ? "+" : ""}${whole.format(Math.round(n))} TL`;
+const KINDS = [["morning", "SABAH KUPONLARI"], ["live", "CANLI TAVSİYELER"]];
+function score(label, s) {
+  const net = Math.round(s.ret - s.stake);
+  return el("div", "bet",
+    el("div", "top", el("span", "type", label),
+      s.n ? el("span", net > 0 ? "res win" : net < 0 ? "res lose" : "res", signed(net)) : null),
+    s.n ? el("div", "name", `${s.hit}/${s.n} tuttu · isabet %${Math.round(100 * s.hit / s.n)}`) : null,
+    s.n ? el("div", "who", `Yatan ${whole.format(s.stake)} TL · dönen ${whole.format(s.ret)} TL`) : null,
+    s.best ? el("div", "who", `En büyük vuruş: ${s.best.label}, ${signed(s.best.net)}`) : null,
+    s.wait ? el("div", "who", `${s.wait} bahis sonuç bekliyor`) : null);
+}
+const scoreCard = (title, day) =>
+  el("div", "card coupon", el("b", "", title), ...KINDS.filter(([k]) => day[k]).map(([k, label]) => score(label, day[k])));
+function scorecard() {
+  const days = data.karne || [];
+  if (!days.length) return [];
+  const total = {};
+  days.forEach(d => KINDS.forEach(([k]) => {
+    if (!d[k]) return;
+    total[k] = total[k] || {n: 0, hit: 0, stake: 0, ret: 0};
+    ["n", "hit", "stake", "ret"].forEach(f => total[k][f] += d[k][f]);
+  }));
+  return [...(days.length > 1 ? [scoreCard(`Toplam · ${days.length} gün`, total)] : []),
+          ...days.map(d => scoreCard(trDate(d.date), d)),
+          el("div", "soft", "Tutarlar sanal TL. Parasız ek bahis türleri ve sayılmayan bahisler karneye girmez.")];
+}
+
 // ---------------------------------------------------------------- çizim
 const nextRace = () => data.races.find(r => startMs(r.post) > Date.now());
 
@@ -238,7 +268,7 @@ function draw() {
       app.append(el("div", "banner", "Bugün başlayacak koşu kalmadı."));
   }
   const nav = el("nav");
-  [["races", "Koşular"], ["altili", "Altılı"], ["multi", "Çoklu"]].forEach(([key, label]) => {
+  [["races", "Koşular"], ["altili", "Altılı"], ["multi", "Çoklu"], ["karne", "Karne"]].forEach(([key, label]) => {
     const b = el("button", "", label);
     b.setAttribute("aria-selected", tab === key);
     b.onclick = () => { tab = key; draw(); tick(); };
@@ -247,8 +277,9 @@ function draw() {
   app.append(nav);
   const list = tab === "races" ? data.races.map(raceCard)
     : tab === "altili" ? data.altili.map(c => coupon(c, `Altılı (${c.cost} TL)`))
-    : data.multi.map(c => coupon(c, `${c.name} (${c.combos} komb.)`));
-  app.append(...(list.length ? list : [el("div", "card coupon soft", "Henüz kupon yok.")]));
+    : tab === "multi" ? data.multi.map(c => coupon(c, `${c.name} (${c.combos} komb.)`))
+    : scorecard();
+  app.append(...(list.length ? list : [el("div", "card coupon soft", tab === "karne" ? "Karne henüz hazır değil." : "Henüz kupon yok.")]));
 }
 
 function tick() {
