@@ -1454,3 +1454,10 @@
 [virtual_bayi] live-results: 1 koşunun sonucu yazıldı
 [virtual_bayi] settle: 13 bahis sonuçlandı, 1 boş (oynanmamış) sayıldı
 [virtual_bayi] place-live: 9 yeni bahis (C_canli_v10)
+[17:34:54] Canlı döngü aktif (bitiş epoch=1796495880)
+[17:39:56] v7_tcjp: 1 koşu için 11 tahmin yazıldı [İstanbul 17:45 (mtp=8.0m, S=100%, G=100%)]
+[17:39:56] v8_an: 1 koşu için 11 tahmin yazıldı [İstanbul 17:45 (mtp=8.0m, S=100%, G=100%)]
+[17:39:56] v9_kssb: 1 koşu için 11 tahmin yazıldı [İstanbul 17:45 (mtp=8.0m, S=100%, G=100%)]
+[17:39:56] v10_hlb: 1 koşu için 11 tahmin yazıldı [İstanbul 17:45 (mtp=8.0m, S=100%, G=100%)]
+[17:39:56] fund_06: 1 koşu için 11 tahmin yazıldı [İstanbul 17:45 (mtp=8.0m, S=100%, G=100%)]
+[virtual_bayi] place-live: 9 yeni bahis (C_canli_v10)

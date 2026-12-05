@@ -1,5 +1,22 @@
 # Günün kuponları — 2026-12-05
 
+## CANLI — İstanbul 1. koşu (17:45)
+
+**[📲 WhatsApp'ta gönder](https://wa.me/?text=%F0%9F%94%B4%20%2ACANLI%20%E2%80%94%20%C4%B0STANBUL%201.%20Ko%C5%9Fu%20%2817%3A45%29%2A%0A_%28ko%C5%9Fu%20%C3%B6ncesi%20AGF%20%2B%20v10_hlb%2C%20ka%C4%9F%C4%B1t%20%C3%BCst%C3%BC%20sim%C3%BClasyon%20%E2%80%94%20ger%C3%A7ek%20para%20de%C4%9Fil%29_%0A%0A%E2%80%A2%20Temkinli%20Tar%C4%B1k%3A%20GANYAN%3A%201%0A%E2%80%A2%20Cesur%20Cemal%3A%20GANYAN%3A%2010%0A%E2%80%A2%20Bitik%20Bilal%3A%20GANYAN%3A%201%0A%E2%80%A2%20Mant%C4%B1kl%C4%B1%20Mehmet%3A%20GANYAN%3A%201%0A%E2%80%A2%20%C4%B0kili%20%C4%B0lhan%3A%20%C4%B0K%C4%B0L%C4%B0%3A%201-6%0A%E2%80%A2%20S%C4%B1ral%C4%B1%20Sibel%3A%20SIRALI%20%C4%B0K%C4%B0L%C4%B0%3A%201-6%0A%E2%80%A2%20Rastgele%20Remzi%3A%20GANYAN%3A%203)**
+
+```
+🔴 *CANLI — İSTANBUL 1. Koşu (17:45)*
+_(koşu öncesi AGF + v10_hlb, kağıt üstü simülasyon — gerçek para değil)_
+
+• Temkinli Tarık: GANYAN: 1
+• Cesur Cemal: GANYAN: 10
+• Bitik Bilal: GANYAN: 1
+• Mantıklı Mehmet: GANYAN: 1
+• İkili İlhan: İKİLİ: 1-6
+• Sıralı Sibel: SIRALI İKİLİ: 1-6
+• Rastgele Remzi: GANYAN: 3
+```
+
 ## CANLI — Adana 6. koşu (17:30)
 
 **[📲 WhatsApp'ta gönder](https://wa.me/?text=%F0%9F%94%B4%20%2ACANLI%20%E2%80%94%20ADANA%206.%20Ko%C5%9Fu%20%2817%3A30%29%2A%0A_%28ko%C5%9Fu%20%C3%B6ncesi%20AGF%20%2B%20v10_hlb%2C%20ka%C4%9F%C4%B1t%20%C3%BCst%C3%BC%20sim%C3%BClasyon%20%E2%80%94%20ger%C3%A7ek%20para%20de%C4%9Fil%29_%0A%0A%E2%80%A2%20Temkinli%20Tar%C4%B1k%3A%20GANYAN%3A%204%0A%E2%80%A2%20Cesur%20Cemal%3A%20GANYAN%3A%203%0A%E2%80%A2%20Bitik%20Bilal%3A%20GANYAN%3A%204%0A%E2%80%A2%20Mant%C4%B1kl%C4%B1%20Mehmet%3A%20GANYAN%3A%204%0A%E2%80%A2%20S%C4%B1ral%C4%B1%20Sibel%3A%20SIRALI%20%C4%B0K%C4%B0L%C4%B0%3A%204-1%0A%E2%80%A2%20Rastgele%20Remzi%3A%20GANYAN%3A%206)**
