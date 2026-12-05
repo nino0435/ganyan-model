@@ -271,3 +271,19 @@ def test_program_marks_non_runners_and_refresh_keeps_the_mark(tmp_path):
     upsert_program(conn, parse_program_file(FIXTURE, date="2026-10-27", city="Adana"))
     assert [n for (n,) in conn.execute("SELECT name FROM runners WHERE scratched = 1")] == ["MISS DEVRAN"]
     conn.close()
+
+
+def test_single_altili_day_has_no_number_prefix(tmp_path):
+    """Günde tek altılı varsa TJK başına "1." yazmaz: program ve sonuç satırı yine okunur (örnek: 01.12.2026 Antalya)."""
+    from ganyan.parse_results import parse_bet_line
+
+    fn = tmp_path / "2026-12-01_Antalya.csv"
+    fn.write_text("2. Kosu : 19.00;X\n6'LI GANYAN Bu koşudan başlar;2. ÇİFTE Bu koşudan başlar;GANYAN\n", encoding="utf-8")
+    parsed = parse_program_file(str(fn), date="2026-12-01", city="Antalya")
+    assert [(a["which"], a["start_race"], a["end_race"]) for a in parsed["altili"]] == [(1, 2, 7)]
+
+    line = "GANYAN(3) :4,25 TL, 7'Lİ GANYAN(1/6/1/3,7/2/5/3) :9,00 TL, 6'LI GANYAN(6/1/3,7/2/5/3) :11.609,25 TL, 5'Lİ GANYAN(1/3,7/2/5/3) :602,10 TL"
+    _bets, altili = parse_bet_line(line, "2026-12-01_Antalya_7", "2026-12-01", "Antalya", 7)
+    assert [(a["which"], a["start_race"], a["payout"]) for a in altili] == [(1, 2, 11609.25)]
+    two = "1. 6'LI GANYAN(1/2/3/4/5/6) :100,00 TL, 2. 6'LI GANYAN(1/2/3/4/5/6) :200,00 TL"
+    assert [(a["which"], a["payout"]) for a in parse_bet_line(two, "x", "d", "c", 8)[1]] == [(1, 100.0), (2, 200.0)]

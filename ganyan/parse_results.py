@@ -49,9 +49,9 @@ def parse_bet_line(line, race_id, date, city, race_no):
     bets = []
     altili = []
 
-    # 1. & 2. 6'LI GANYAN
-    for m in re.finditer(r"([12])\.\s*6'LI GANYAN\(([0-9,/]+)\)\s*:([0-9.,]+)\s*TL", line):
-        which = int(m.group(1))
+    # 1. & 2. 6'LI GANYAN; günde tek altılı varsa numarasız
+    for m in re.finditer(r"(?:([12])\.\s*)?6'LI GANYAN\(([0-9,/]+)\)\s*:([0-9.,]+)\s*TL", line):
+        which = int(m.group(1) or 1)
         legs_raw = m.group(2).split("/")
         if len(legs_raw) == 6 and race_no is not None:
             legs = [[int(x) for x in leg.split(",") if x.strip().isdigit()] for leg in legs_raw]

@@ -11,7 +11,7 @@ from ganyan.parse_results import (
 )
 
 SON6_RE = re.compile(r"([KÇS])(\d{1,2})")
-ALTILI_START_RE = re.compile(r"(\d+)\.\s*6['’‘][Ll][İIıi]\s+GANYAN\s+Bu\s+ko[şs]udan\s+ba[şs]lar")
+ALTILI_START_RE = re.compile(r"(?:(\d+)\.\s*)?6['’‘][Ll][İIıi]\s+GANYAN\s+Bu\s+ko[şs]udan\s+ba[şs]lar")
 
 
 def parse_son6(s):
@@ -58,7 +58,7 @@ def parse_program_file(path, date=None, city=None):
             altili.append({
                 "date": date,
                 "city": city,
-                "which": int(am.group(1)),
+                "which": int(am.group(1) or 1),          # günde tek altılı varsa numarasız yazılır
                 "start_race": start_race,
                 "end_race": start_race + 5,
             })
