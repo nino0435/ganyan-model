@@ -1470,3 +1470,6 @@
 [17:55:19] v10_hlb: 1 koşu için 15 tahmin yazıldı [Adana 18:00 (mtp=7.6m, S=93%, G=93%)]
 [17:55:19] fund_06: 1 koşu için 15 tahmin yazıldı [Adana 18:00 (mtp=7.6m, S=93%, G=93%)]
 [virtual_bayi] place-live: 8 yeni bahis (C_canli_v10)
+[virtual_bayi] live-results: 1 koşunun sonucu yazıldı
+[virtual_bayi] settle: 16 bahis sonuçlandı, 5 boş (oynanmamış) sayıldı
+[virtual_bayi] place-live: 0 yeni bahis (C_canli_v10)
