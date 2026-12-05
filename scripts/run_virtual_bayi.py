@@ -188,6 +188,8 @@ def build_day(main_conn, pred_conn, date_str, model_version, snap_which, cutoff=
             odds.append(gl if gl is not None else float("nan"))
         s = sum(x for x in agf_raw if x == x and x > 0)   # NaN-safe toplam
         agfp = [(x / s if (s and x == x) else float("nan")) for x in agf_raw]
+        if snap_which == "min":    # sabah ganyan havuzu neredeyse boş: canlı oran yerine AGF payının karşılığı (Kelly'deki 0,70)
+            odds = [0.70 / max(x, 0.003) if x == x else x for x in agfp]
         day.append(DayRace(rid, progs, p_arr, agfp, odds))
     return day
 

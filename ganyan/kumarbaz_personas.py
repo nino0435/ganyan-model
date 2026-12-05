@@ -46,7 +46,7 @@ def _pick1(day, i, j, persona, bet_type="ganyan"):
 
 
 def p_temkinli(day, persona="Temkinli Tarık"):
-    c = sorted((float(r.odds.min()) if np.isfinite(r.odds).any() else np.inf, i, int(np.argmin(r.odds)))
+    c = sorted((float(np.nanmin(r.odds)), i, int(np.nanargmin(r.odds)))   # oranı olmayan at (NaN) favori sayılmaz
                for i, r in enumerate(day) if np.isfinite(r.odds).any())[:K]
     return [_pick1(day, i, j, persona) for _, i, j in _by_time(c)]
 
@@ -64,7 +64,7 @@ def p_bitik(day, persona="Bitik Bilal"):
     out = []
     for i, r in enumerate(day[:6]):
         if np.isfinite(r.odds).any():
-            out.append(_pick1(day, i, int(np.argmin(r.odds)), persona))
+            out.append(_pick1(day, i, int(np.nanargmin(r.odds)), persona))
     return out
 
 

@@ -90,6 +90,29 @@ def test_degerci_picks_value_horse_and_temkinli_picks_favorite():
     assert [p.combo for p in degerci] == [(3,)]   # p=0.40 >= 1.5 * agfp(0.15)=0.225 ve p>=0.08
 
 
+def test_favorite_pick_ignores_horses_without_odds():
+    """Oranı henüz oluşmamış at (NaN) favori sayılmaz; en kısa oranlı at seçilir."""
+    nan = float("nan")
+    day = [kp.DayRace("2026-01-01_Adana_1", [1, 2, 3], [nan] * 3, [nan] * 3, [nan, 6.0, 2.0]),
+           kp.DayRace("2026-01-01_Adana_2", [1, 2, 3], [nan] * 3, [nan] * 3, [1.5, 4.0, nan])]
+    assert [p.combo for p in kp.p_temkinli(day)] == [(3,), (1,)]
+    assert [p.combo for p in kp.p_bitik(day)] == [(3,), (1,)]
+
+
+def test_morning_favorite_comes_from_agf_not_thin_ganyan_pool():
+    """Sabah ganyan havuzu neredeyse boş: AGF'si %2 olan at en kısa oranlı görünebilir, favori AGF'den okunur."""
+    main = _main_db()
+    _add_race(main, "2026-01-01_Adana_1", "2026-01-01", "Adana", 1, "12:00", "result",
+               [(1, "h1", 2, 9.0, 0), (2, "h2", 1, 1.4, 0), (3, "h3", 3, 5.0, 0)])
+    for pno, agf, gl in ((1, 2.0, 1.15), (2, 75.0, 31.5), (3, 23.0, None)):
+        _add_snap(main, "2026-01-01_Adana_1", pno, "t1", agf, gl)
+    morning = vb.build_day(main, _pred_db([]), "2026-01-01", "v10_hlb", snap_which="min")
+    assert [p.combo for p in kp.p_temkinli(morning)] == [(2,)]
+    assert [p.combo for p in kp.p_bitik(morning)] == [(2,)]
+    closing = vb.build_day(main, _pred_db([]), "2026-01-01", "v10_hlb", snap_which="max")
+    assert [p.combo for p in kp.p_temkinli(closing)] == [(1,)]   # gün içi izler canlı oranı kullanmaya devam eder
+
+
 def test_small_field_does_not_crash_ikili_sirali_uclu_selectors():
     """2 atlık bir koşuda üçlü/ikili/sıralı seçiciler çökmemeli (m=2,3 ama n=2)."""
     main = _main_db()
