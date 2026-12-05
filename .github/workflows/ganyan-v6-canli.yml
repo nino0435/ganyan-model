@@ -221,7 +221,11 @@ jobs:
             NEW_RESULTS=1
             { python -u scripts/run_virtual_bayi.py --main-db data/ganyan.db --state-db state/forward_v5.db live-results --date "$TODAY" 2>&1 | tee -a state/forward_v5.log; NEW_RESULTS="${PIPESTATUS[0]}"; } || true
 
-            if [ "$AFTER_N" -gt "$BEFORE_N" ] || [ "$NEW_RESULTS" = "0" ]; then
+            # Akşam hipodromunun altılı/çoklu kuponları ilk koşusuna ~60 dk kala kesilir; 0 = yeni kupon yazıldı.
+            NEW_COUPONS=1
+            { python -u scripts/run_virtual_bayi.py --main-db data/ganyan.db --state-db state/forward_v5.db place-late --date "$TODAY" 2>&1 | tee -a state/forward_v5.log; NEW_COUPONS="${PIPESTATUS[0]}"; } || true
+
+            if [ "$AFTER_N" -gt "$BEFORE_N" ] || [ "$NEW_RESULTS" = "0" ] || [ "$NEW_COUPONS" = "0" ]; then
               # Sanal bayi canlı tavsiyeleri + WhatsApp link sayfası (kağıt üstü; hata tahmin akışını durdurmaz).
               python -u scripts/run_virtual_bayi.py --main-db data/ganyan.db --state-db state/forward_v5.db place-live --date "$TODAY" | tee -a state/forward_v5.log || true
               python scripts/send_whatsapp_links.py --main-db data/ganyan.db --state-db state/forward_v5.db --date "$TODAY" --out state/KUPON.md --json state/KUPON.json --fetch-program || true

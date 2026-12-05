@@ -689,6 +689,117 @@ def test_place_b_places_both_morning_tracks(tmp_path, monkeypatch):
     assert got == {"B_sabah_fund06": "[1]", "B_sabah_v10": "[2]"}     # her iz kendi modelinin favorisini oynar
 
 
+def _two_city_day(tmp_path, date):
+    """Adana gündüz (13:00-), İzmir akşam (17:45-): altışar koşu, birer altılı, her koşuda 1 numara net favori."""
+    main = sqlite3.connect(str(tmp_path / "main.db"))
+    _main_db().backup(main)
+    rows = []
+    for city, posts in (("Adana", [f"{12 + n}:00" for n in range(1, 7)]),
+                        ("İzmir", ["17:45", "18:30", "19:00", "19:30", "20:00", "20:30"])):
+        for no, post in enumerate(posts, 1):
+            rid = f"{date}_{city}_{no}"
+            _add_race(main, rid, date, city, no, post, "scheduled", [(1, f"{city}{no}a", None, None, 0), (2, f"{city}{no}b", None, None, 0)])
+            for pno, agf in ((1, 80.0), (2, 20.0)):
+                _add_snap(main, rid, pno, f"{date}T09:40:00+03:00", agf, None)
+            rows += [(rid, 1, 0.8), (rid, 2, 0.2)]
+        _add_altili_schedule(main, date, city, 1, 1, 6)
+        (tmp_path / f"{date}_{city}.csv").write_text("1. Kosu : 14.00;X\nGANYAN;1. 3'LÜ GANYAN;PLASE İKİLİ\n", encoding="utf-8")
+    main.close()
+    return rows
+
+
+def _write_preds(path, rows, models):
+    from scripts.forward_v5 import PREDICTIONS_V5_SQL
+    conn = sqlite3.connect(str(path))
+    conn.execute(PREDICTIONS_V5_SQL)
+    for model in models:
+        conn.executemany("INSERT INTO predictions_v5 (race_id, prog_no, model_version, created_at, p_win) VALUES (?,?,?,'t0',?)",
+                         [(rid, pno, model, p) for rid, pno, p in rows])
+    conn.commit()
+    conn.close()
+
+
+def _coupons(tmp_path, track):
+    state = sqlite3.connect(str(tmp_path / "state.db"))
+    return sorted({(rid.split("_")[1], bt) for rid, bt in state.execute(
+        "SELECT race_id, bet_type FROM vb_bets WHERE track = ? AND bet_type IN ('altili', 'g3', 'plase_ikili')", (track,))})
+
+
+def test_evening_city_coupons_wait_until_an_hour_before_first_race(tmp_path, monkeypatch):
+    """Sabah kuponunda akşam hipodromunun altılı/çoklusu yoktur; ilk koşuya 60 dk kala taze tahminle bir kez yazılır."""
+    import datetime as dt
+    from types import SimpleNamespace
+
+    date = "2026-05-01"
+    rows = _two_city_day(tmp_path, date)
+    _write_preds(tmp_path / "m.db", rows, ("fund_06", "v10_hlb"))
+    runs = []
+    monkeypatch.setattr(vb.subprocess, "run", lambda cmd, **k: runs.append(cmd))
+    args = SimpleNamespace(date=date, state_db=str(tmp_path / "state.db"), main_db=str(tmp_path / "main.db"),
+                           morning_db=str(tmp_path / "m.db"), late_db=str(tmp_path / "l.db"), model_cache_dir="x",
+                           prog_dir=str(tmp_path))
+    vb.cmd_place_b(args)
+    # tek koşuluk "plase ikili" sabah kalır; fund_06 izi (sabah deneyi) değişmez
+    assert _coupons(tmp_path, "B_sabah_v10") == [("Adana", "altili"), ("Adana", "g3"), ("Adana", "plase_ikili"), ("İzmir", "plase_ikili")]
+    state = sqlite3.connect(str(tmp_path / "state.db"))
+    assert state.execute("SELECT COUNT(*) FROM vb_bets WHERE track = 'B_sabah_fund06' AND bet_type = 'altili'").fetchone()[0] == 2
+
+    from scripts.forward_v5 import PREDICTIONS_V5_SQL
+    state.execute(PREDICTIONS_V5_SQL)
+    state.commit()
+    at = lambda hm: dt.datetime.fromisoformat(f"{date}T{hm}:00+03:00")
+    _write_preds(tmp_path / "l.db", rows, ("v10_hlb",))
+    del runs[:]
+    assert vb.cmd_place_late(args, now=at("16:30")) == 3 and not runs         # henüz erken
+    assert vb.cmd_place_late(args, now=at("17:40")) == 3 and not runs         # ilk koşuya çok az kaldı
+    assert vb.cmd_place_late(args, now=at("16:46")) == 0
+    assert ("İzmir", "altili") in _coupons(tmp_path, "B_sabah_v10") and ("İzmir", "g3") in _coupons(tmp_path, "B_sabah_v10")
+    assert "v10_hlb" in runs[0] and str(tmp_path / "l.db") in runs[0]
+    del runs[:]
+    assert vb.cmd_place_late(args, now=at("16:55")) == 3 and not runs         # ikinci kez yazılmaz
+
+
+def test_late_coupons_never_delay_an_upcoming_unpredicted_race(tmp_path, monkeypatch):
+    """Kupon tahmini birkaç dakika sürer: tahmini yazılmamış yakın koşu varken başlamaz."""
+    import datetime as dt
+    from types import SimpleNamespace
+    from scripts.forward_v5 import PREDICTIONS_V5_SQL
+
+    date = "2026-05-01"
+    rows = _two_city_day(tmp_path, date)
+    state = sqlite3.connect(str(tmp_path / "state.db"))
+    vb.ensure_schema(state)
+    state.execute(PREDICTIONS_V5_SQL)
+    state.commit()
+    _write_preds(tmp_path / "l.db", rows, ("v10_hlb",))
+    runs = []
+    monkeypatch.setattr(vb.subprocess, "run", lambda cmd, **k: runs.append(cmd))
+    args = SimpleNamespace(date=date, state_db=str(tmp_path / "state.db"), main_db=str(tmp_path / "main.db"),
+                           late_db=str(tmp_path / "l.db"), model_cache_dir="x", prog_dir=str(tmp_path))
+    now = dt.datetime.fromisoformat(f"{date}T16:50:00+03:00")
+    assert vb.cmd_place_late(args, now=now) == 3 and not runs                 # 17:00 koşusunun tahmini bekleniyor
+    state.execute("INSERT INTO predictions_v5 (race_id, prog_no, model_version, created_at, p_win) VALUES (?, 1, 'v10_hlb', 't0', 0.8)",
+                  (f"{date}_Adana_5",))
+    state.commit()
+    assert vb.cmd_place_late(args, now=now) == 0 and len(runs) == 1
+
+
+def test_page_announces_evening_coupons_until_they_arrive(tmp_path):
+    from scripts import send_whatsapp_links as wl
+
+    date = "2026-05-01"
+    _two_city_day(tmp_path, date)
+    main = sqlite3.connect(str(tmp_path / "main.db"))
+    state = sqlite3.connect(str(tmp_path / "state.db"))
+    vb.ensure_schema(state)
+    assert wl.page_data(main, state, date)["late"] == [{"city": "İzmir", "post": "17:45", "at": "16:45"}]
+    rid = "|".join(f"{date}_İzmir_{n}" for n in range(1, 4))
+    state.execute("INSERT INTO vb_bets (track, persona, race_id, bet_type, combo, stake_tl, placed_at) VALUES "
+                  "('B_sabah_v10', 'Altılı Ayşe', ?, 'g3', ?, 0.0, 't0')",
+                  (rid, json.dumps({"bet": "1. 3'LÜ GANYAN", "selected": [[1], [1], [1]], "combos": 1})))
+    assert wl.page_data(main, state, date)["late"] == []
+
+
 def test_whatsapp_page_has_send_link_without_phone_number(tmp_path):
     from urllib.parse import parse_qs, urlparse
     from scripts import send_whatsapp_links as wa

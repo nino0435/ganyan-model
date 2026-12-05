@@ -29,7 +29,23 @@ SINGLE = {
 MULTI_TYPES = tuple(v[0] for v in MULTI.values())
 LABELS = {**{v[0]: k for k, v in MULTI.items()}, **{v[0]: k for k, v in SINGLE.items()}}
 EXTRA_TYPES = tuple(LABELS)
+# Akşam hipodromunun altılı/çoklu kuponu sabahın ham AGF'siyle değil, ilk koşuya LATE_MIN dk kala kesilir
+# (AGF'nin kapanışa uzaklığı sabah ort. 16 puan, 60-90 dk kala 6 puan; sonrası az şey katıyor).
+EVENING_FROM, LATE_MIN = "16:00", 60
+COUPON_TYPES = ("altili", *MULTI_TYPES)
 _MULTI_RE = re.compile(r"^(?:[12]\. )?([3457]'L[İÜ] (?:GANYAN|PLASE))$")
+
+
+def city_of(race_id):
+    return race_id.split("|")[0].rsplit("_", 2)[1]
+
+
+def evening_cities(main_conn, date_str):
+    """{şehir: ilk koşu saati}: ilk koşusu EVENING_FROM ya da sonrası olan hipodromlar."""
+    return dict(main_conn.execute(
+        "SELECT city, MIN(post_time) FROM races WHERE date = ? AND COALESCE(status, '') != 'cancelled' "
+        "GROUP BY city HAVING MIN(post_time) >= ?", (date_str, EVENING_FROM),
+    ))
 
 
 def program_offers(path):

@@ -10,7 +10,8 @@ Yedi paralel iz:
   - Track B ("B_sabah_fund06"): günün ilk AGF'si + fund_06 (forward_v5.py --due-max-min çok büyük
     verilerek ayrı bir çıktı db'sine (--out) tek seferlik, günün tüm koşuları için erken tahmin
     yazdırılır; bu, normal canlı akıştaki predictions_v5'i ETKİLEMEZ).
-  - Track B-v10 ("B_sabah_v10"): aynı sabah çalışması, v10_hlb ile (WhatsApp kuponunun varsayılan izi).
+  - Track B-v10 ("B_sabah_v10"): aynı sabah çalışması, v10_hlb ile (WhatsApp kuponunun varsayılan izi). Akşam
+    hipodromunun altılı ve çoklu kuponları sabah değil, ilk koşusuna 60 dk kala kesilir (place-late).
   - Track C ("C_canli_v10"): koşular sürerken, v10 tahmini yeni yazılan her koşu için tekil bahis tavsiyesi
     (ganyan/plase/ikili/sıralı/üçlü; altılı ve çifte yok, Bitik günde ilk 6 koşu).
 
@@ -23,6 +24,7 @@ Altılı Ayşe / Kuponcu Kemal: hangi 6 koşunun altılı olduğu artık TJK'nı
 
 Alt komutlar:
   place-b  : sabah erken fund_06 koşusunu (forward_v5.py) çalıştırıp 15 kumarbazın seçimini kaydet.
+  place-late : akşam hipodromunun altılı/çoklu kuponlarını ilk koşuya 60 dk kala taze AGF ve v10 ile kaydet.
   place-live : v10 tahmini yeni yazılmış, henüz başlamamış koşular için canlı tavsiyeleri kaydet.
   place-a  : günün (zaten üretilmiş) v7/v8/v9/v10 kapanış tahminlerinden 4 Track A izinin bahislerini kaydet.
   settle   : sonuçlanmış koşuların bekleyen bahislerini gerçek ödemeyle kapat.
@@ -47,7 +49,9 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
 from ganyan.db import upsert_results  # noqa: E402
-from ganyan.kumarbaz_extra import EXTRA_TYPES, LABELS, extra_picks, settle_extra  # noqa: E402
+from ganyan.kumarbaz_extra import (  # noqa: E402
+    COUPON_TYPES, EXTRA_TYPES, LABELS, LATE_MIN, city_of, evening_cities, extra_picks, settle_extra,
+)
 from ganyan.kumarbaz_personas import (  # noqa: E402
     ALTILI_PERSONAS, BANK0, BASE, BET, MIN_BET, PERSONAS, UNIT,
     AltiliGroup, DayRace, combos_of, paid, parse_combo, stake_tl,
@@ -87,6 +91,7 @@ TRACK_LIVE = ("C_canli_v10", "v10_hlb", "Track C (canlı + v10_hlb)", "C-canlı"
 ALL_TRACKS = TRACK_A_MODELS + MORNING_TRACKS + (TRACK_LIVE,)
 LIVE_BET_TYPES = ("ganyan", "plase", "ikili", "sirali", "uclu")
 LIVE_BITIK_RACES = 6
+LATE_GUARD_MIN = 13       # place-late ~4 dk sürer; canlı tahmin koşuya 8 dk kala başlar, geciktirilmemeli
 
 
 def ensure_schema(conn):
@@ -277,6 +282,7 @@ def cmd_place_b(args):
     ensure_schema(state_conn)
     try:
         groups = _altili_groups(main_conn, args.date)
+        evening = evening_cities(main_conn, args.date)
         now_iso = datetime.datetime.now().isoformat(timespec="seconds")
         for track, model_version, _label, _short in MORNING_TRACKS:
             day = build_day(main_conn, pred_conn, args.date, model_version, snap_which="min")
@@ -284,19 +290,78 @@ def cmd_place_b(args):
             total = 0
             for _name, _kind, fn, _bet_type in PERSONAS:
                 total += _insert_picks(state_conn, track, fn(day), now_iso, replace=False)
+            late = evening if track == TRACK_B_V10[0] else {}       # bu şehirlerin kuponu place-late'te
             for _name, _kind, fn, _bet_type in ALTILI_PERSONAS:
-                total += _insert_picks(state_conn, track, fn(groups, day_by_rid), now_iso, replace=False)
+                total += _insert_picks(state_conn, track, fn([g for g in groups if g.city not in late], day_by_rid),
+                                       now_iso, replace=False)
             print(f"[virtual_bayi] place-b ({track}): {len(day)} koşu, {total} yeni bahis")
             if track == TRACK_B_V10[0]:
                 try:        # diğer bahis türlerindeki bir hata asıl kuponları durdurmasın
-                    n = _insert_picks(state_conn, track, extra_picks(args.prog_dir, args.date, day_by_rid),
-                                      now_iso, replace=False)
+                    extra = [pk for pk in extra_picks(args.prog_dir, args.date, day_by_rid)
+                             if pk.bet_type not in COUPON_TYPES or city_of(pk.race_id) not in late]
+                    n = _insert_picks(state_conn, track, extra, now_iso, replace=False)
                     print(f"[virtual_bayi] place-b ({track}): {n} diğer tür bahsi")
                 except Exception as exc:
                     print(f"[virtual_bayi] UYARI: diğer bahis türleri yerleştirilemedi: {exc!r}")
     finally:
         main_conn.close()
         pred_conn.close()
+        state_conn.close()
+
+
+def cmd_place_late(args, now=None):
+    """Akşam hipodromunun altılı ve çoklu kuponlarını ilk koşusuna LATE_MIN dk kala, taze AGF + v10 ile kaydet.
+
+    Şehir başına bir kez yazılır. Dönüş 0: yeni kupon yazıldı (sayfa tazelenmeli), 3: yapılacak bir şey yok.
+    """
+    now = now or datetime.datetime.now(ZoneInfo("Europe/Istanbul"))
+    track, model_version = TRACK_B_V10[:2]
+
+    def left(post):
+        return (datetime.datetime.fromisoformat(f"{args.date}T{post}:00+03:00") - now).total_seconds() / 60
+
+    main_conn = _open(args.main_db)
+    state_conn = _open(args.state_db)
+    ensure_schema(state_conn)
+    try:
+        done = {city_of(rid) for (rid,) in state_conn.execute(
+            f"SELECT race_id FROM vb_bets WHERE track = ? AND race_id LIKE ? AND bet_type IN ({','.join('?' * len(COUPON_TYPES))})",
+            (track, f"{args.date}%", *COUPON_TYPES))}
+        cities = [city for city, first in evening_cities(main_conn, args.date).items()
+                  if LATE_GUARD_MIN < left(first) <= LATE_MIN and city not in done]
+        if not cities:
+            return 3
+        predicted = {rid for (rid,) in state_conn.execute(
+            "SELECT DISTINCT race_id FROM predictions_v5 WHERE model_version = ? AND race_id LIKE ?",
+            (model_version, f"{args.date}%"))}
+        if any(0 < left(post) <= LATE_GUARD_MIN and rid not in predicted for rid, post in main_conn.execute(
+                "SELECT race_id, post_time FROM races WHERE date = ? AND post_time IS NOT NULL "
+                "AND COALESCE(status, '') != 'cancelled'", (args.date,))):
+            return 3                                      # önce yaklaşan koşunun canlı tahmini
+        subprocess.run([
+            sys.executable, str(REPO / "scripts" / "forward_v5.py"),
+            "--date", args.date, "--db", args.main_db, "--out", args.late_db,
+            "--models", model_version, "--model-cache-dir", args.model_cache_dir,
+            "--due-max-min", "100000000", "--once",
+        ], check=False, cwd=str(REPO))
+        pred_conn = _open(args.late_db)
+        try:
+            day_by_rid = {r.rid: r for r in build_day(main_conn, pred_conn, args.date, model_version, snap_which="max")}
+        finally:
+            pred_conn.close()
+        groups = _altili_groups(main_conn, args.date)
+        picks = [pk for city in cities for _name, _kind, fn, _bet_type in ALTILI_PERSONAS
+                 for pk in fn([g for g in groups if g.city == city], day_by_rid)]
+        try:        # diğer bahis türlerindeki bir hata altılı kuponunu durdurmasın
+            picks += [pk for pk in extra_picks(args.prog_dir, args.date, day_by_rid)
+                      if pk.bet_type in COUPON_TYPES and city_of(pk.race_id) in cities]
+        except Exception as exc:
+            print(f"[virtual_bayi] UYARI: akşam çoklu kuponları yerleştirilemedi: {exc!r}")
+        n = _insert_picks(state_conn, track, picks, now.isoformat(timespec="seconds"), replace=False)
+        print(f"[virtual_bayi] place-late ({', '.join(cities)}): {n} yeni kupon")
+        return 0 if n else 3
+    finally:
+        main_conn.close()
         state_conn.close()
 
 
@@ -753,6 +818,13 @@ def build_arg_parser():
     p.add_argument("--model-cache-dir", default="data/forward_models")
     p.add_argument("--prog-dir", default="data/raw/program", help="Günün program CSV'leri (diğer bahis türleri)")
     p.set_defaults(func=cmd_place_b)
+
+    p = sub.add_parser("place-late", help="Akşam hipodromunun altılı/çoklu kuponlarını ilk koşuya 60 dk kala kaydet")
+    p.add_argument("--date", required=True)
+    p.add_argument("--late-db", default="state/vb_late.db")
+    p.add_argument("--model-cache-dir", default="data/forward_models")
+    p.add_argument("--prog-dir", default="data/raw/program", help="Günün program CSV'leri (diğer bahis türleri)")
+    p.set_defaults(func=cmd_place_late)
 
     p = sub.add_parser("place-live", help="Yeni tahmin yazılan koşuların canlı tavsiyelerini kaydet")
     p.add_argument("--date", required=True)

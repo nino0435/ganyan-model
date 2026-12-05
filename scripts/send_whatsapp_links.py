@@ -20,7 +20,9 @@ from zoneinfo import ZoneInfo
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
-from ganyan.kumarbaz_extra import EXTRA_TYPES, LABELS, MULTI_TYPES, program_offers  # noqa: E402
+from ganyan.kumarbaz_extra import (  # noqa: E402
+    EXTRA_TYPES, LABELS, LATE_MIN, MULTI_TYPES, evening_cities, program_offers,
+)
 from ganyan.kumarbaz_personas import BET, UNIT, combos_of  # noqa: E402
 from ganyan.parse_program import RACE_RE  # noqa: E402
 from ganyan.tjk import DELAY, get as tjk_get, program_csv_url  # noqa: E402
@@ -244,6 +246,10 @@ def page_data(main_conn, state_conn, date_str, now=None, track="B_sabah_v10", li
         )
         if live and persona == "Değerci Deniz":
             first["star"] = True
+    have = {c["city"] for c in altili + multi}      # akşam hipodromunun kuponu ilk koşuya LATE_MIN dk kala gelir
+    late = [{"city": city, "post": post, "at": (datetime.datetime.strptime(post, "%H:%M")
+                                                - datetime.timedelta(minutes=LATE_MIN)).strftime("%H:%M")}
+            for city, post in sorted(evening_cities(main_conn, date_str).items()) if city not in have]
     order = lambda x: (x["post"] or "99:99", x["city"], x["start"])
     return {
         "date": date_str,
@@ -251,6 +257,7 @@ def page_data(main_conn, state_conn, date_str, now=None, track="B_sabah_v10", li
         "races": sorted(by_id.values(), key=lambda r: (r["post"] or "99:99", r["city"], r["no"])),
         "altili": sorted(altili, key=order),
         "multi": sorted(multi, key=order),
+        "late": late,
         "karne": _scorecard(state_conn, (track, live_track)),
     }
 

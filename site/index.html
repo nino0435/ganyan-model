@@ -219,7 +219,7 @@ function coupon(c, title) {
 // ---------------------------------------------------------------- karne (gün gün başarı)
 const whole = new Intl.NumberFormat("tr-TR", {maximumFractionDigits: 0});
 const signed = n => `${Math.round(n) > 0 ? "+" : ""}${whole.format(Math.round(n))} TL`;
-const KINDS = [["morning", "SABAH KUPONLARI"], ["live", "CANLI TAVSİYELER"]];
+const KINDS = [["morning", "KUPONLAR"], ["live", "CANLI TAVSİYELER"]];
 function score(label, s) {
   const net = Math.round(s.ret - s.stake);
   return el("div", "bet",
@@ -279,6 +279,9 @@ function draw() {
     : tab === "altili" ? data.altili.map(c => coupon(c, `Altılı (${c.cost} TL)`))
     : tab === "multi" ? data.multi.map(c => coupon(c, `${c.name} (${c.combos} komb.)`))
     : scorecard();
+  if (tab === "altili" || tab === "multi")
+    (data.late || []).filter(c => startMs(c.post) > Date.now()).forEach(c => list.push(el("div", "card coupon soft",
+      `${c.city} kuponları ilk koşudan yaklaşık 1 saat önce gelecek (${c.at} civarı).`)));
   app.append(...(list.length ? list : [el("div", "card coupon soft", tab === "karne" ? "Karne henüz hazır değil." : "Henüz kupon yok.")]));
 }
 
