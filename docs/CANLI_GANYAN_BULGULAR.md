@@ -119,7 +119,11 @@ Havuz son dakikalarda bilgi topluyor ama T−3'te bile AGF'nin gerisinde.
 
 ### 8.4 Ne zaman yeniden bakılır
 
-Yalnız orta düşüş kovası (−%30…−%10), 06.12.2026 ve sonrasının **yeni** koşularında, yaklaşık 300 koşu birikince (≈3 hafta) aynı kuralla sınanır. Eşikler değiştirilmez.
+Yalnız orta düşüş kovası (−%30…−%10), 06.12.2026 ve sonrasının **yeni** koşularında, yaklaşık 300 koşu birikince (≈3 hafta) aynı kuralla sınanır. Eşikler değiştirilmez. Yalnız bu kovanın satırı sayılır ve "at başına fark" güven aralığı sıfırı dışlamalıdır. Güncel yedek ve güncel `veri` dalıyla (§8.5):
+
+```bash
+python3 scripts/run_gec_para_olcumu.py --oran-dir /tmp/ganyan_state/oran --main-db /tmp/ganyan_state/data/ganyan.db --state-db /tmp/ganyan_state/forward_v5.db --since 2026-12-06
+```
 
 ### 8.5 Yeniden çalıştırma
 

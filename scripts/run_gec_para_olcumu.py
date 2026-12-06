@@ -60,7 +60,7 @@ def implied(cap, act):
     return norm([1 / cap[1][k] for k in act])
 
 
-def load(odds, main, fwd, until, extra):
+def load(odds, main, fwd, until, extra, since=None):
     v10 = {}
     for rid, pno, p, created in fwd.execute(
         "SELECT race_id, prog_no, p_win, created_at FROM predictions_v5 WHERE model_version='v10_hlb'"
@@ -72,7 +72,7 @@ def load(odds, main, fwd, until, extra):
     out = []
     for rid in sorted(odds):
         date = rid[:10]
-        if until and date > until:
+        if (until and date > until) or (since and date < since):
             continue
         run = {
             int(pno): (finish, gny, scratched)
@@ -166,6 +166,7 @@ def main(argv=None):
     ap.add_argument("--oran-dir", required=True, help="tjk-canli-oran 'veri' dalının açıldığı klasör")
     ap.add_argument("--main-db", default="data/ganyan.db")
     ap.add_argument("--state-db", default="data/forward_v5.db")
+    ap.add_argument("--since", help="İlk yarış günü YYYY-MM-DD")
     ap.add_argument("--until", help="Son yarış günü YYYY-MM-DD")
     ap.add_argument("--sonuc", action="append", default=[], metavar="KOSU_ID=PROG")
     args = ap.parse_args(argv)
@@ -175,7 +176,7 @@ def main(argv=None):
         extra.setdefault(rid, []).append(int(pno))
 
     odds = load_odds(args.oran_dir)
-    races = load(odds, ro(args.main_db), ro(args.state_db), args.until, extra)
+    races = load(odds, ro(args.main_db), ro(args.state_db), args.until, extra, args.since)
     both = [r for r in races if r["q3"] and r["q15"]]
     print(f"oran kaydı olan koşu {len(odds)}, sonuçlu {len(races)}, T-3 ve T-15 tam {len(both)} "
           f"({both[0]['date']}…{both[-1]['date']})")
