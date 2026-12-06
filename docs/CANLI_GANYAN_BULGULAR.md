@@ -57,13 +57,13 @@ Log-loss (LL): düşük iyi. ΔLL v10'a göre; eksi = harman daha iyi.
 
 ## 5. Diğer öneriler
 
-- **İki fazlı kesim (T−8 → T−2,5):** henüz ölçülmedi (veri var, madde 4.3); kapanış tanısındaki küçük ve belirsiz kazanç nedeniyle kurulmadı. Kuponun yayımlanıp elle iletilmesi ve oynanması için de süre çok dar.
-- **Canlı oran ivmesi (zaman serisi):** sınanmadı; dakikalık veri hazır (madde 4.3). `V10_VE_ILERI_FIKIRLER.md`'de V11 ve V12 adları başka fikirlerle dolu (bkz. `V11_KARAR.md`); sınanırsa yeni numara almalı.
+- **İki fazlı kesim (T−8 → T−2,5):** T−3'e kadar görülen geç para v10'u iyileştirmedi (§8); kurulmadı. Kuponun yayımlanıp elle iletilmesi ve oynanması için de süre çok dar.
+- **Canlı oran ivmesi (zaman serisi):** 06.12.2026'da dakikalık veriyle sınandı, kanıt yok (§8). `V10_VE_ILERI_FIKIRLER.md`'de V11 ve V12 adları başka fikirlerle dolu (bkz. `V11_KARAR.md`); sınanırsa yeni numara almalı.
 - **Akşam altılı kuponunu 60 yerine 15–20 dk kala kesmek:** ölçülmedi; teslim süresiyle ödünleşim, tercih meselesi.
 
 ## 6. Ne zaman yeniden açılır
 
-- Dakikalık veriyle (madde 4.3) geç para ve oran hızı ölçümü yapılabilir; ayrıca yeni kayıt kurmaya gerek yok.
+- Geç para ve oran hızı dakikalık veriyle ölçüldü (§8); yeniden sınama koşulu §8 sonunda.
 - Harman, canlı ganyanlı sonuçlanmış koşu birkaç yüzü aşınca (örn. ≥ 500) yeniden sınanır.
 - β hiçbir durumda geçmiş veritabanındaki **kapanış** `ganyan` sütununa göre ayarlanmaz (iyimser sızıntı).
 
@@ -78,3 +78,56 @@ python3 scripts/run_canli_ganyan_harmani.py --main-db /tmp/ganyan_state/data/gan
 ```
 
 Yedek her gün üzerine yazılır; yukarıdaki sayılar için `--until 2026-12-05` verin. İstanbul 8 sonucu henüz yazılmamış bir yedekte ayrıca `--sonuc 2026-12-05_İstanbul_8=12` gerekir. Sonucu yazılmış yedekte kapanış oranlı satırlar 110 koşuya çıkar ve hafifçe değişir.
+
+## 8. Geç para ve oran hızı — dakikalık veriyle (06.12.2026)
+
+**Karar:** İki fikir de geçmedi; modele, kupona ya da sayfaya eklenmedi. Betik: `scripts/run_gec_para_olcumu.py`. Kurallar (pencereler, dört sınama, geçme şartı) sonuçlara bakılmadan betiğin başına yazıldı.
+
+**Veri:** `tjk-canli-oran` `veri` dalı, 15.11–05.12.2026. 334 koşunun 318'inde hem T−3 (kalan 2–4 dk) hem T−15 (15–20 dk) tam. Saatler planlanan koşu saati; ödeme resmi kapanış ganyanı.
+
+### 8.1 Oran düzeyi (LL, düşük iyi)
+
+| Koşu | AGF (T−3) | Canlı ganyan T−15 | Canlı ganyan T−3 |
+|---:|---:|---:|---:|
+| 318 | — | 2,0483 | 1,9826 |
+| 308 (AGF tam) | **1,9371** | 2,0652 | 2,0014 |
+
+Havuz son dakikalarda bilgi topluyor ama T−3'te bile AGF'nin gerisinde.
+
+### 8.2 Oran hızı ve v10 sonrası geç para
+
+| Sınama | Koşu | Bir günü dışarıda ΔLL (gün kümeli %95 GA) | İleri-yürüyen ΔLL | Sonuç |
+|---|---:|---|---:|---|
+| Hız: `q3·(q3/q15)^b` (taban q3) | 318 | −0,0008 [−0,0092; +0,0087] | −0,0014 | kanıt yok |
+| Geç para: `v10·(q3/q7,5)^b` (taban v10) | 173 | +0,0019 [+0,0006; +0,0038] | +0,0050 | geçmedi |
+
+- Hızda en iyi b hafif eksi (−0,18): sert hareket olduğu gibi alınmaktansa bir miktar geri çekilmeli; fark gürültü içinde.
+- Geç parada en iyi b = 0,02, yani v10'un üstüne eklenecek bir şey çıkmadı. Aynı koşularda v10 LL 1,8781, canlı ganyan T−3 LL 2,0022.
+
+### 8.3 "Oranı hızla düşen at" (T−15 → T−3, 318 koşu)
+
+| Kova (ham oran değişimi) | At | Kazanan / T−3 oranının beklediği | At başına fark, puan [%95 GA] | Düz ganyan ROI [%95 GA] |
+|---|---:|---:|---|---|
+| Sert düşen (≤ −%30) | 637 | 73 / 84,5 | −1,81 [−4,01; +0,30] | −%27,7 [−44; −11] |
+| Düşen (−%30…−%10) | 574 | 75 / 61,6 | +2,33 [+0,12; +4,66] | −%16,0 [−38; +9] |
+| Yatay (±%10) | 587 | 62 / 63,1 | −0,19 [−2,15; +1,86] | −%43,5 [−60; −24] |
+| Yükselen (≥ +%10) | 1473 | 108 / 108,8 | −0,05 [−1,10; +1,00] | −%47,9 [−59; −35] |
+
+- En sert düşen atlar T−3 oranlarının söylediğinden **fazla** kazanmadı (hatta az; kesin değil).
+- Orta düşüş kovasında küçük bir fazlalık var, GA sıfırı kıl payı dışlıyor. Dört kovaya birden bakıldığı için tek başına şansla çıkabilir; desen de tutarlı değil (daha sert düşüşte kayboluyor). Düz bahis yine zararda.
+- **Ürün sonucu:** "Para hareketi" ekranı bilgi olarak gösterilebilir; "bu at kazanır/avantajlı" iddiasını bu veri taşımıyor.
+
+### 8.4 Ne zaman yeniden bakılır
+
+Yalnız orta düşüş kovası (−%30…−%10), 06.12.2026 ve sonrasının **yeni** koşularında, yaklaşık 300 koşu birikince (≈3 hafta) aynı kuralla sınanır. Eşikler değiştirilmez.
+
+### 8.5 Yeniden çalıştırma
+
+§7'deki yedek ve `forward_v5.db` ile:
+
+```bash
+git clone -b veri https://github.com/nino0435/tjk-canli-oran /tmp/ganyan_state/oran
+python3 scripts/run_gec_para_olcumu.py --oran-dir /tmp/ganyan_state/oran --main-db /tmp/ganyan_state/data/ganyan.db --state-db /tmp/ganyan_state/forward_v5.db --until 2026-12-05
+```
+
+İstanbul 8 (05.12) sonucu olmayan yedekte `--sonuc 2026-12-05_İstanbul_8=12` eklenir.
