@@ -12,7 +12,7 @@ Betik: `scripts/run_canli_ganyan_harmani.py` (salt-okunur, yalnız standart küt
 
 ## 2. Veri
 
-- **110 koşu, 29.11–05.12.2026.** Canlı ganyan 29.11 öncesinde kaydedilmemiş. Bu 110 koşuda oranı eksik at yok.
+- **110 koşu, 29.11–05.12.2026.** `ganyan.db` içinde canlı ganyan 29.11 öncesinde yok (dakikalık ayrı kayıt için bkz. madde 4.3). Bu 110 koşuda oranı eksik at yok.
 - 05.12 İstanbul 8. koşunun sonucu yedekte henüz yoktu; resmi sonuçtan eklendi (kazanan 12 numara). Kapanış oranı isteyen satırlar bu yüzden 109 koşu.
 - Doğrulama: aynı yükleme kodu 182 koşuda AGF `1,9031` / v10 `1,8756` verdi; `FORWARD_V5.md` ile birebir.
 
@@ -50,21 +50,21 @@ Log-loss (LL): düşük iyi. ΔLL v10'a göre; eksi = harman daha iyi.
    | Altılı dışı | 6 | 5 |
 
 2. **Koşuya 7,5 dk kala ganyan havuzu sığ.** At başına oran kapanışa kadar ortanca %29 oynuyor, en oynak onda birlik %97'den fazla. Örnek (05.12): İstanbul 3'te 1 numara 1,50 → 7,35; İstanbul 7'de 7 numara 1,90 → 12,75. Bu kayıtlar tam ve toplam `1/oran` kapanışla aynı düzeyde, yani okuma hatası değil.
-3. **Start öncesi tek kayıt var.** Kayıt ortanca 7,5 dk kala (7,0–22,5). 110 koşunun hiçbirinde tahminden sonra, start öncesinde ikinci kayıt yok; "2,5–3 dk kala ikinci tahmin" fikri mevcut veriyle ölçülemez. `C_canli_v10` tavsiyeleri daha geç yazılsa da aynı kayıttan beslenir.
+3. **`ganyan.db`'de start öncesi tek kayıt var; dakikalık seri ayrı repoda** (06.12.2026 düzeltmesi). `agf_snapshots` kaydı ortanca 7,5 dk kala (7,0–22,5) alınıyor ve bu ölçüm yalnız onu kullandı. Ancak `nino0435/tjk-canli-oran` (`veri` dalı) 15.11'den beri son 20 dakikada yaklaşık dakikada bir kayıt tutuyor: 05.12'ye kadar 334 koşu, 319'unda start'a ≤4 dk kala kayıt var (eksikler çoğunlukla 15.11 ve 24.11). 183 `v10_hlb` koşusunun 174'ünde ≤3 dk kala kayıt var. 25 dakika yalnız dosya dışa aktarma aralığıdır. Saatler **planlanan** koşu saatidir; sınamada özellikler planlanan T−2/T−3'te kesilmeli, sıfır ve eksi dakikalı satırlar kullanılmamalı. Örnek (05.12 Adana 4): 4 numara T−7,5'te canlı favoriydi, T−3,4 ile T−0,35 arasında değildi, 2,15'e planlanan saatten sonra indi.
 4. **AGF'siz koşu kapsanmıyor.** Program CSV'sinde AGF'si olan şehirde `snapshot_agf` yalnız AGF'si olan atları yazar; AGF'siz koşuda canlı ganyan kaydı oluşmaz (ör. 05.12 Adana 1: kayıt da ileri-test tahmini de yok).
 5. **v10'un AGF üstünlüğü henüz kesin değil.** 182 koşuda ΔLL −0,0275, GA [−0,0574; +0,0016]. Tek günün iyi sonucu (05.12: 14 koşuda +%42) genellenmez; 109 koşuda v10 düz ganyan −%11,8.
 6. **Canlı ganyan favorisi ile v10** 32 koşuda ayrıştı: canlı 9, v10 7 bildi. İlk tercih ve ROI'de canlı favori biraz önde ama bu örneklemde gürültü; üç yöntem de zararda.
 
 ## 5. Diğer öneriler
 
-- **İki fazlı kesim (T−8 → T−2,5):** ölçülemedi (madde 4.3); kapanış tanısındaki küçük ve belirsiz kazanç nedeniyle kurulmadı. Kuponun yayımlanıp elle iletilmesi ve oynanması için de süre çok dar.
-- **Canlı oran ivmesi (zaman serisi):** sınanmadı. `tjk-canli-oran` kayıtları yaklaşık 25 dk aralıklı; son dakikalar için o repoda sıklaştırma gerekir. `V10_VE_ILERI_FIKIRLER.md`'de V11 ve V12 adları başka fikirlerle dolu (bkz. `V11_KARAR.md`); sınanırsa yeni numara almalı.
+- **İki fazlı kesim (T−8 → T−2,5):** henüz ölçülmedi (veri var, madde 4.3); kapanış tanısındaki küçük ve belirsiz kazanç nedeniyle kurulmadı. Kuponun yayımlanıp elle iletilmesi ve oynanması için de süre çok dar.
+- **Canlı oran ivmesi (zaman serisi):** sınanmadı; dakikalık veri hazır (madde 4.3). `V10_VE_ILERI_FIKIRLER.md`'de V11 ve V12 adları başka fikirlerle dolu (bkz. `V11_KARAR.md`); sınanırsa yeni numara almalı.
 - **Akşam altılı kuponunu 60 yerine 15–20 dk kala kesmek:** ölçülmedi; teslim süresiyle ödünleşim, tercih meselesi.
 
 ## 6. Ne zaman yeniden açılır
 
-- Canlı ganyanlı sonuçlanmış koşu birkaç yüzü aşınca (örn. ≥ 500) betik yeniden çalıştırılır; ya da
-- canlı döngüye start'a ~3 dk kala ikinci bir canlı oran kaydı eklenirse.
+- Dakikalık veriyle (madde 4.3) geç para ve oran hızı ölçümü yapılabilir; ayrıca yeni kayıt kurmaya gerek yok.
+- Harman, canlı ganyanlı sonuçlanmış koşu birkaç yüzü aşınca (örn. ≥ 500) yeniden sınanır.
 - β hiçbir durumda geçmiş veritabanındaki **kapanış** `ganyan` sütununa göre ayarlanmaz (iyimser sızıntı).
 
 ## 7. Yeniden çalıştırma
