@@ -1,5 +1,24 @@
 # Günün kuponları — 2026-12-06
 
+## CANLI — İzmir 4. koşu (16:00)
+
+**[📲 WhatsApp'ta gönder](https://wa.me/?text=%F0%9F%94%B4%20%2ACANLI%20%E2%80%94%20%C4%B0ZMIR%204.%20Ko%C5%9Fu%20%2816%3A00%29%2A%0A_%28ko%C5%9Fu%20%C3%B6ncesi%20AGF%20%2B%20v10_hlb%2C%20ka%C4%9F%C4%B1t%20%C3%BCst%C3%BC%20sim%C3%BClasyon%20%E2%80%94%20ger%C3%A7ek%20para%20de%C4%9Fil%29_%0A%0A%E2%80%A2%20Temkinli%20Tar%C4%B1k%3A%20GANYAN%3A%203%0A%E2%80%A2%20Cesur%20Cemal%3A%20GANYAN%3A%206%0A%E2%80%A2%20Bitik%20Bilal%3A%20GANYAN%3A%203%0A%E2%80%A2%20Mant%C4%B1kl%C4%B1%20Mehmet%3A%20GANYAN%3A%202%0A%E2%80%A2%20Plase%20P%C4%B1nar%3A%20PLASE%3A%202%0A%E2%80%A2%20%C4%B0kili%20%C4%B0lhan%3A%20%C4%B0K%C4%B0L%C4%B0%3A%202-3%0A%E2%80%A2%20S%C4%B1ral%C4%B1%20Sibel%3A%20SIRALI%20%C4%B0K%C4%B0L%C4%B0%3A%202-3%0A%E2%80%A2%20%C3%9C%C3%A7l%C3%BC%20%C3%9Cmit%3A%20%C3%9C%C3%87L%C3%9C%20BAH%C4%B0S%3A%202-3-1%0A%E2%80%A2%20Rastgele%20Remzi%3A%20GANYAN%3A%206)**
+
+```
+🔴 *CANLI — İZMIR 4. Koşu (16:00)*
+_(koşu öncesi AGF + v10_hlb, kağıt üstü simülasyon — gerçek para değil)_
+
+• Temkinli Tarık: GANYAN: 3
+• Cesur Cemal: GANYAN: 6
+• Bitik Bilal: GANYAN: 3
+• Mantıklı Mehmet: GANYAN: 2
+• Plase Pınar: PLASE: 2
+• İkili İlhan: İKİLİ: 2-3
+• Sıralı Sibel: SIRALI İKİLİ: 2-3
+• Üçlü Ümit: ÜÇLÜ BAHİS: 2-3-1
+• Rastgele Remzi: GANYAN: 6
+```
+
 ## CANLI — İzmir 3. koşu (15:30)
 
 **[📲 WhatsApp'ta gönder](https://wa.me/?text=%F0%9F%94%B4%20%2ACANLI%20%E2%80%94%20%C4%B0ZMIR%203.%20Ko%C5%9Fu%20%2815%3A30%29%2A%0A_%28ko%C5%9Fu%20%C3%B6ncesi%20AGF%20%2B%20v10_hlb%2C%20ka%C4%9F%C4%B1t%20%C3%BCst%C3%BC%20sim%C3%BClasyon%20%E2%80%94%20ger%C3%A7ek%20para%20de%C4%9Fil%29_%0A%0A%E2%80%A2%20Temkinli%20Tar%C4%B1k%3A%20GANYAN%3A%207%0A%E2%80%A2%20Cesur%20Cemal%3A%20GANYAN%3A%203%0A%E2%80%A2%20Bitik%20Bilal%3A%20GANYAN%3A%207%0A%E2%80%A2%20Mant%C4%B1kl%C4%B1%20Mehmet%3A%20GANYAN%3A%207%0A%E2%80%A2%20%C4%B0kili%20%C4%B0lhan%3A%20%C4%B0K%C4%B0L%C4%B0%3A%207-5%0A%E2%80%A2%20S%C4%B1ral%C4%B1%20Sibel%3A%20SIRALI%20%C4%B0K%C4%B0L%C4%B0%3A%207-5%0A%E2%80%A2%20Rastgele%20Remzi%3A%20GANYAN%3A%208)**
