@@ -4,6 +4,7 @@ import datetime
 import os
 import sys
 import time
+from zoneinfo import ZoneInfo
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -11,6 +12,8 @@ from ganyan.db import init_db, upsert_program, upsert_results
 from ganyan.parse_program import parse_program_file
 from ganyan.parse_results import parse_results_file
 from ganyan.tjk import DELAY, domestic_cities, get, program_csv_url, results_csv_url
+
+IST = ZoneInfo("Europe/Istanbul")
 
 
 def _results_incomplete(conn, fn, ds, city):
@@ -24,6 +27,18 @@ def _results_incomplete(conn, fn, ds, city):
 def _race_count(fn):
     with open(fn, encoding="utf-8-sig", errors="replace") as f:
         return f.read().count("Kosu :")
+
+
+def _finished_only(parsed, ds, city):
+    """Today's CSV may be half-published: keep only races whose GANYAN is paid, so none is marked cancelled early."""
+    paid = {b["race_id"] for b in parsed["bets"] if b["bet"] == "GANYAN"}
+    done = {r["race_id"] for r in parsed["races"] if r["status"] == "result" and r["race_id"] in paid}
+    return {
+        "races": [r for r in parsed["races"] if r["race_id"] in done],
+        "runners": [x for x in parsed["runners"] if x["race_id"] in done],
+        "bets": [b for b in parsed["bets"] if b["race_id"] in done],
+        "altili": [a for a in parsed["altili"] if f"{ds}_{city}_{a['end_race']}" in done],
+    }
 
 
 def update_daily(date_str, db_path="data/ganyan.db", res_dir="data/raw/results", prog_dir="data/raw/program", fetch=True):
@@ -63,6 +78,8 @@ def update_daily(date_str, db_path="data/ganyan.db", res_dir="data/raw/results",
                     open(fn, "wb").write(data)
             if os.path.exists(fn) and os.path.getsize(fn) > 0:
                 parsed = parse_results_file(fn, date=ds, city=city)
+                if res_d >= datetime.datetime.now(IST).date():
+                    parsed = _finished_only(parsed, ds, city)
                 upsert_results(conn, parsed)
 
     conn.close()

@@ -287,3 +287,36 @@ def test_single_altili_day_has_no_number_prefix(tmp_path):
     assert [(a["which"], a["start_race"], a["payout"]) for a in altili] == [(1, 2, 11609.25)]
     two = "1. 6'LI GANYAN(1/2/3/4/5/6) :100,00 TL, 2. 6'LI GANYAN(1/2/3/4/5/6) :200,00 TL"
     assert [(a["which"], a["payout"]) for a in parse_bet_line(two, "x", "d", "c", 8)[1]] == [(1, 100.0), (2, 200.0)]
+
+
+def test_update_daily_same_day_partial_results_do_not_cancel_race(tmp_path, monkeypatch):
+    import datetime
+    import scripts.update_daily as ud
+
+    today = datetime.datetime.now(ud.IST).date()
+    fixture = os.path.join(os.path.dirname(__file__), "fixtures", "results_2026-10-24_Ankara.csv")
+    full = ud.parse_results_file(fixture, date=today.isoformat(), city="Ankara")
+    unfinished = full["races"][1]["race_id"]
+    # TJK'nın yarım dosyası: 2. koşu listede ama derecesi ve ödemesi henüz yok
+    full["races"][1]["status"] = "cancelled"
+    for run in full["runners"]:
+        if run["race_id"] == unfinished:
+            run["finish"] = None
+    full["bets"] = [b for b in full["bets"] if b["race_id"] != unfinished]
+
+    monkeypatch.setattr(ud, "DELAY", 0)
+    monkeypatch.setattr(ud, "get", lambda url: (200, b"x"))
+    monkeypatch.setattr(ud, "parse_results_file", lambda fn, date, city: full)
+    monkeypatch.setattr(
+        ud, "domestic_cities",
+        lambda d, page_type: ["Ankara"] if d == today and page_type == "GunlukYarisSonuclari" else [],
+    )
+
+    db_path = tmp_path / "daily.db"
+    ud.update_daily(today.isoformat(), db_path=db_path, res_dir=tmp_path / "res", prog_dir=tmp_path / "prog")
+
+    conn = init_db(db_path)
+    status = dict(conn.execute("SELECT race_id, status FROM races"))
+    conn.close()
+    assert unfinished not in status
+    assert status[full["races"][0]["race_id"]] == "result"
