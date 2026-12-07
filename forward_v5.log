@@ -1721,3 +1721,7 @@
 [13:25:45] v10_hlb: 1 koşu için 12 tahmin yazıldı [Bursa 13:30 (mtp=7.1m, S=100%, G=92%)]
 [13:25:45] fund_06: 1 koşu için 12 tahmin yazıldı [Bursa 13:30 (mtp=7.1m, S=100%, G=92%)]
 [virtual_bayi] place-live: 9 yeni bahis (C_canli_v10)
+[13:45:59] Canlı döngü aktif (bitiş epoch=1796653980)
+[virtual_bayi] live-results: 1 koşunun sonucu yazıldı
+[virtual_bayi] settle: 8 bahis sonuçlandı, 4 boş (oynanmamış) sayıldı
+[virtual_bayi] place-live: 0 yeni bahis (C_canli_v10)
