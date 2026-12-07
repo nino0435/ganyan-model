@@ -1786,3 +1786,7 @@
 [17:03:42] v10_hlb: 8 koşu için 92 tahmin yazıldı [Şanlıurfa 18:00 (mtp=59.2m, S=80%, G=100%), Şanlıurfa 18:30 (mtp=89.2m, S=89%, G=100%), Şanlıurfa 19:00 (mtp=119.2m, S=100%, G=100%), Şanlıurfa 19:30 (mtp=149.2m, S=100%, G=93%), Şanlıurfa 20:00 (mtp=179.2m, S=100%, G=100%), Şanlıurfa 20:30 (mtp=209.2m, S=100%, G=90%), Şanlıurfa 21:00 (mtp=239.2m, S=89%, G=100%), Şanlıurfa 21:30 (mtp=269.2m, S=100%, G=100%)]
 [virtual_bayi] place-late (Şanlıurfa): 14 yeni kupon
 [virtual_bayi] place-live: 0 yeni bahis (C_canli_v10)
+[17:34:48] Canlı döngü aktif (bitiş epoch=1796668680)
+[virtual_bayi] live-results: 1 koşunun sonucu yazıldı
+[virtual_bayi] settle: 23 bahis sonuçlandı, 3 boş (oynanmamış) sayıldı
+[virtual_bayi] place-live: 0 yeni bahis (C_canli_v10)
