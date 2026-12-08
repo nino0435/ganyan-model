@@ -44,6 +44,7 @@ const auth = getAuth(app);
 const db = getFirestore(app);
 
 const REFRESH_MS = 90000;
+const SVG_NS = "http://www.w3.org/2000/svg";
 const money = new Intl.NumberFormat("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const whole = new Intl.NumberFormat("tr-TR", { maximumFractionDigits: 0 });
 const signed = (n) => `${Math.round(n) > 0 ? "+" : ""}${whole.format(Math.round(n))} TL`;
@@ -67,6 +68,8 @@ let toastMsg = "";
 let toastTimer = null;
 let pendingDeleteId = null;
 
+const openRaces = new Set();
+
 const adminFormState = {
   email: "",
   password: "",
@@ -77,8 +80,6 @@ const adminFormState = {
   error: "",
   togglingUid: null,
 };
-
-const openRaces = new Set();
 
 const builder = {
   mode: "multi",          // "multi" | "single"
@@ -96,34 +97,42 @@ const builder = {
   singleNote: "",
 };
 
-// ---------------------------------------------------------------- tema & boyut
-const dark = matchMedia("(prefers-color-scheme: dark)");
-const themeBtn = document.getElementById("tema");
-const isDark = () => (document.documentElement.dataset.theme || (dark.matches ? "dark" : "light")) === "dark";
-const themeIcon = () => {
-  themeBtn.textContent = isDark() ? "☀️" : "🌙";
-  document.querySelector("meta[name=theme-color]").content = isDark() ? "#0d110f" : "#ecebe5";
-};
-themeBtn.addEventListener("click", () => {
-  const t = isDark() ? "light" : "dark";
-  document.documentElement.dataset.theme = t;
-  try { localStorage.setItem("tema", t); } catch {}
-  themeIcon();
-});
-dark.addEventListener("change", themeIcon);
-themeIcon();
+// ---------------------------------------------------------------- yardımcılar & SVG ikonlar
+function svgIcon(id, cls = "ico") {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("class", cls);
+  svg.setAttribute("width", cls === "ico-sm" ? "17" : "20");
+  svg.setAttribute("height", cls === "ico-sm" ? "17" : "20");
+  svg.setAttribute("aria-hidden", "true");
+  const use = document.createElementNS(SVG_NS, "use");
+  use.setAttribute("href", `#${id}`);
+  svg.append(use);
+  return svg;
+}
 
-const sizeBtn = document.getElementById("boyut");
-const sizeState = () => sizeBtn.setAttribute("aria-pressed", String(document.documentElement.dataset.size === "big"));
-sizeBtn.addEventListener("click", () => {
-  const b = document.documentElement.dataset.size === "big" ? "" : "big";
-  document.documentElement.dataset.size = b;
-  try { localStorage.setItem("boyut", b); } catch {}
-  sizeState();
-});
-sizeState();
+function initialsOf(name, email) {
+  const src = String(name || "").trim() || String(email || "").split("@")[0].trim();
+  if (!src) return "?";
+  const parts = src.split(/[\s._-]+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return `${parts[0][0]}${parts[parts.length - 1][0]}`.toLocaleUpperCase("tr-TR");
+  }
+  return parts[0].slice(0, 1).toLocaleUpperCase("tr-TR");
+}
 
-// ---------------------------------------------------------------- yardımcılar
+function formatTrTimestamp(ts) {
+  if (!ts) return "—";
+  const ms = ts?.toMillis ? ts.toMillis() : (typeof ts === "number" ? ts : Date.parse(ts));
+  if (!ms || Number.isNaN(ms)) return "—";
+  const d = new Date(ms);
+  return new Intl.DateTimeFormat("tr-TR", {
+    timeZone: "Europe/Istanbul",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+  }).format(d);
+}
+
 const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Istanbul" }).format(new Date());
 const trDate = (d) => (d ? String(d).split("-").reverse().join(".") : "");
 const startMs = (post) => (post && data?.date ? Date.parse(`${data.date}T${post}:00+03:00`) : NaN);
@@ -143,9 +152,11 @@ function el(tag, cls, ...kids) {
   return e;
 }
 
-function btn(text, cls, onClick, attrs = {}) {
-  const b = el("button", cls, text);
+function btn(content, cls, onClick, attrs = {}) {
+  const b = el("button", cls);
   b.type = attrs.type || "button";
+  if (Array.isArray(content)) b.append(...content.filter(Boolean));
+  else if (content !== null && content !== undefined && content !== "") b.append(content);
   for (const [k, v] of Object.entries(attrs)) {
     if (k === "type" || v === undefined || v === null) continue;
     if (k === "disabled") b.disabled = Boolean(v);
@@ -197,7 +208,6 @@ function racesById() {
 
 function availablePools() {
   if (data?.pools?.length) return data.pools;
-  // Eski beslemelerde pools alanı yoksa altili/multi'den türet
   const out = [];
   const seen = new Set();
   const rMap = racesById();
@@ -217,24 +227,74 @@ function availablePools() {
   return out;
 }
 
-// ---------------------------------------------------------------- giriş & çıkış
+// ---------------------------------------------------------------- tema & boyut
+const dark = matchMedia("(prefers-color-scheme: dark)");
+const themeBtn = document.getElementById("tema");
+const themeUse = document.getElementById("tema-use");
+const isDark = () => (document.documentElement.dataset.theme || (dark.matches ? "dark" : "light")) === "dark";
+const themeIcon = () => {
+  const darkOn = isDark();
+  themeUse.setAttribute("href", darkOn ? "#ico-sun" : "#ico-moon");
+  themeBtn.setAttribute("aria-label", darkOn ? "Açık temaya geç" : "Koyu temaya geç");
+  themeBtn.title = darkOn ? "Açık tema" : "Koyu tema";
+  document.querySelector("meta[name=theme-color]").content = darkOn ? "#0c100e" : "#f2f1ec";
+};
+themeBtn.addEventListener("click", () => {
+  const t = isDark() ? "light" : "dark";
+  document.documentElement.dataset.theme = t;
+  try { localStorage.setItem("tema", t); } catch {}
+  themeIcon();
+});
+dark.addEventListener("change", themeIcon);
+themeIcon();
+
+const sizeBtn = document.getElementById("boyut");
+const sizeState = () => sizeBtn.setAttribute("aria-pressed", String(document.documentElement.dataset.size === "big"));
+sizeBtn.addEventListener("click", () => {
+  const b = document.documentElement.dataset.size === "big" ? "" : "big";
+  document.documentElement.dataset.size = b;
+  try { localStorage.setItem("boyut", b); } catch {}
+  sizeState();
+});
+sizeState();
+
+// ---------------------------------------------------------------- giriş, çıkış & profil diyaloğu
 const authGate = document.getElementById("auth-gate");
 const appEl = document.getElementById("app");
 const statusEl = document.getElementById("status");
 const logoutBtn = document.getElementById("cikis");
+const profileBtn = document.getElementById("profil-btn");
+const profileDialog = document.getElementById("profile-dialog");
+const profileBody = document.getElementById("profile-body");
+const profileCloseX = document.getElementById("profile-close-x");
 const loginForm = document.getElementById("login-form");
 const emailInput = document.getElementById("login-email");
 const passInput = document.getElementById("login-pass");
 const togglePassBtn = document.getElementById("toggle-pass");
+const togglePassUse = document.getElementById("toggle-pass-use");
 const loginSubmit = document.getElementById("login-submit");
 const loginError = document.getElementById("login-error");
+
+// Safari fallback for closedby="any" light dismiss
+if (!("closedBy" in HTMLDialogElement.prototype)) {
+  const outside = (e, dlg) => {
+    const r = dlg.getBoundingClientRect();
+    return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+  };
+  let pressedOutside = false;
+  profileDialog.addEventListener("pointerdown", (e) => { pressedOutside = outside(e, profileDialog); });
+  profileDialog.addEventListener("pointerup", (e) => {
+    if (pressedOutside && outside(e, profileDialog)) profileDialog.close("close");
+  });
+}
 
 togglePassBtn.addEventListener("click", () => {
   const show = passInput.type === "password";
   passInput.type = show ? "text" : "password";
   togglePassBtn.setAttribute("aria-pressed", String(show));
-  togglePassBtn.textContent = show ? "Gizle" : "Göster";
   togglePassBtn.setAttribute("aria-label", show ? "Şifreyi gizle" : "Şifreyi göster");
+  togglePassBtn.title = show ? "Şifreyi gizle" : "Şifreyi göster";
+  togglePassUse.setAttribute("href", show ? "#ico-eye-off" : "#ico-eye");
 });
 
 emailInput.addEventListener("input", () => { loginError.textContent = ""; emailInput.removeAttribute("aria-invalid"); });
@@ -282,6 +342,47 @@ loginForm.addEventListener("submit", async (e) => {
 
 logoutBtn.addEventListener("click", async () => {
   await signOut(auth);
+});
+
+function openProfileModal() {
+  if (!currentUser || !currentMember) return;
+  const name = currentMember.name || currentUser.email.split("@")[0];
+  const ini = initialsOf(name, currentUser.email);
+  const roleLabel = currentMember.role === "admin" ? "Yönetici" : "Üye";
+  const pk = buildPersonalKarne(savedCoupons, dayResults);
+  const karneSummary = pk.total.n
+    ? `${pk.total.hit}/${pk.total.n} tuttu · ${signed(pk.total.net)}`
+    : savedCoupons.length
+      ? `${savedCoupons.length} kupon (sonuç bekliyor)`
+      : "Henüz kupon yok";
+
+  profileBody.replaceChildren(
+    el("div", "profile-hero",
+      el("div", "profile-avatar-lg", ini),
+      el("div", "",
+        el("div", "name", name),
+        el("div", "row",
+          el("span", currentMember.role === "admin" ? "badge accent" : "badge", roleLabel),
+          el("span", "res win", "Aktif")
+        )
+      )
+    ),
+    el("div", "profile-list",
+      el("div", "profile-row", el("span", "k", "E-posta"), el("span", "v", currentMember.email || currentUser.email)),
+      el("div", "profile-row", el("span", "k", "Yetki"), el("span", "v", roleLabel)),
+      el("div", "profile-row", el("span", "k", "Kayıtlı kuponlarım"), el("span", "v", karneSummary)),
+      el("div", "profile-row", el("span", "k", "Üyelik tarihi"), el("span", "v", formatTrTimestamp(currentMember.createdAt)))
+    )
+  );
+  profileDialog.showModal();
+}
+
+profileBtn.addEventListener("click", openProfileModal);
+profileCloseX.addEventListener("click", () => profileDialog.close("close"));
+profileDialog.addEventListener("close", async () => {
+  const choice = profileDialog.returnValue;
+  profileDialog.returnValue = "";
+  if (choice === "logout") await signOut(auth);
 });
 
 // Native silme onay diyaloğu
@@ -344,12 +445,8 @@ async function loadFeed() {
       data = fresh;
     }
     failed = false;
-    if (data?.date) {
-      ensureDayResults([data.date]);
-    }
-    if (prevDate !== data?.date || !builder.poolId) {
-      initBuilderDefaults();
-    }
+    if (data?.date) ensureDayResults([data.date]);
+    if (prevDate !== data?.date || !builder.poolId) initBuilderDefaults();
     tick(prevDate !== data?.date);
   } catch {
     failed = true;
@@ -413,6 +510,7 @@ onAuthStateChanged(auth, async (user) => {
     stopSession();
     appEl.hidden = true;
     logoutBtn.hidden = true;
+    profileBtn.hidden = true;
     authGate.hidden = false;
     statusEl.textContent = "Devam etmek için giriş yapın.";
     return;
@@ -427,9 +525,15 @@ onAuthStateChanged(auth, async (user) => {
     }
     currentUser = user;
     currentMember = mSnap.data();
+    const displayName = currentMember.name || user.email;
+    profileBtn.textContent = initialsOf(currentMember.name, user.email);
+    profileBtn.title = `Profil · ${displayName}`;
+    profileBtn.setAttribute("aria-label", `Profil bilgileri (${displayName})`);
+
     authGate.hidden = true;
     appEl.hidden = false;
     logoutBtn.hidden = false;
+    profileBtn.hidden = false;
     subscribeUserCoupons(user.uid);
     if (currentMember.role === "admin") subscribeMembers();
     await loadFeed();
@@ -445,7 +549,7 @@ document.addEventListener("visibilitychange", () => {
   if (!document.hidden && currentUser && Date.now() - lastFetch > 30000) loadFeed();
 });
 
-// ---------------------------------------------------------------- koşu kartları (mevcut otomatik görünüm)
+// ---------------------------------------------------------------- koşu kartları
 const agfText = (h) => (h.agf == null ? null : el("span", "soft", `AGF %${Math.round(h.agf)}`));
 const badge = (h) => el("span", h.out ? "no out" : "no", String(h.n));
 
@@ -493,7 +597,7 @@ function bets(title, list, cls) {
 
 function raceBody(r) {
   const parts = [
-    ...bets((r.star ? "⭐ " : "") + "CANLI TAVSİYE", r.live, "live"),
+    ...bets(r.star ? "DEĞER · CANLI TAVSİYE" : "CANLI TAVSİYE", r.live, "live"),
     ...bets("SABAH KUPONU", r.morning, ""),
   ];
   if ((r.result || []).length) parts.unshift(el("div", "name", `Sonuç: ${r.result.join(" - ")}`));
@@ -513,12 +617,14 @@ function raceChip(r) {
 }
 
 function raceCard(r) {
-  const d = el(
-    "details",
-    "card",
-    el("summary", "", el("span", "", `${r.star ? "⭐ " : ""}${r.post || "--:--"} · ${raceName(r)}${r.live.length ? " 🔴" : ""}`), raceChip(r)),
-    el("div", "body", ...raceBody(r))
+  const titleEl = el(
+    "span",
+    "race-title",
+    r.live.length ? el("span", "dot-live") : null,
+    el("span", "", `${r.post || "--:--"} · ${raceName(r)}`),
+    r.star ? el("span", "tag-star", "DEĞER") : null
   );
+  const d = el("details", "card", el("summary", "", titleEl, raceChip(r)), el("div", "body", ...raceBody(r)));
   d.dataset.start = r.post || "";
   d.open = openRaces.has(r.id);
   d.addEventListener("toggle", () => (d.open ? openRaces.add(r.id) : openRaces.delete(r.id)));
@@ -557,8 +663,8 @@ function couponCard(c, title) {
   const d = el(
     "div",
     "card coupon",
-    el("div", "", el("b", "", c.persona)),
-    el("div", "soft", `${c.city} · ${title} · ilk ayak ${c.post || "--:--"}`),
+    el("div", "top", el("b", "", c.persona), el("span", "badge", c.city)),
+    el("div", "soft", `${title} · ilk ayak ${c.post || "--:--"}`),
     grid,
     outcome
   );
@@ -568,7 +674,7 @@ function couponCard(c, title) {
 
 // ---------------------------------------------------------------- otomatik karne
 const KINDS = [["morning", "KUPONLAR"], ["live", "CANLI TAVSİYELER"]];
-function score(label, s) {
+function scoreBlock(label, s) {
   const net = Math.round(s.ret - s.stake);
   return el(
     "div",
@@ -580,12 +686,10 @@ function score(label, s) {
     s.wait ? el("div", "who", `${s.wait} bahis sonuç bekliyor`) : null
   );
 }
-const scoreCard = (title, day) =>
-  el("div", "card coupon", el("b", "", title), ...KINDS.filter(([k]) => day[k]).map(([k, label]) => score(label, day[k])));
 
 function autoScorecard() {
   const days = data.karne || [];
-  if (!days.length) return [];
+  if (!days.length) return [el("div", "card coupon soft", "Karne henüz hazır değil.")];
   const total = {};
   days.forEach((d) =>
     KINDS.forEach(([k]) => {
@@ -594,11 +698,31 @@ function autoScorecard() {
       ["n", "hit", "stake", "ret"].forEach((f) => { total[k][f] += d[k][f]; });
     })
   );
-  return [
-    ...(days.length > 1 ? [scoreCard(`Otomatik Sistem Toplam · ${days.length} gün`, total)] : []),
-    ...days.map((d) => scoreCard(trDate(d.date), d)),
-    el("div", "soft", "Otomatik Sanal Bayi karnesidir (kişisel kuponlarınız buraya karışmaz). Tutarlar sanal TL."),
-  ];
+  const out = [];
+  if (days.length > 1) {
+    const summaryCols = KINDS.filter(([k]) => total[k]).map(([k, lbl]) => {
+      const s = total[k];
+      const net = Math.round(s.ret - s.stake);
+      return el("div", "kpi-tile",
+        el("div", "kpi-label", lbl),
+        el("div", `kpi-val ${net > 0 ? "res win" : net < 0 ? "res lose" : ""}`, signed(net)),
+        el("div", "soft", `${s.hit}/${s.n} tuttu (%${Math.round((100 * s.hit) / s.n)})`),
+        el("div", "soft", `Yatan ${whole.format(s.stake)} · dönen ${whole.format(s.ret)} TL`)
+      );
+    });
+    out.push(
+      el("div", "card coupon",
+        el("h2", "", `Otomatik Sistem Toplam · ${days.length} gün`),
+        el("div", "grid-2", ...summaryCols)
+      )
+    );
+  }
+  const dayCards = days.map((d) =>
+    el("div", "card coupon", el("b", "", trDate(d.date)), ...KINDS.filter(([k]) => d[k]).map(([k, lbl]) => scoreBlock(lbl, d[k])))
+  );
+  out.push(el("div", "section-wrap grid-2", ...dayCards));
+  out.push(el("div", "soft", "Otomatik Sanal Bayi karnesidir (kişisel kuponlarınız buraya karışmaz). Tutarlar sanal TL."));
+  return out;
 }
 
 // ---------------------------------------------------------------- Kupon Yap (Bütçe & Elle Kurucu)
@@ -657,7 +781,7 @@ function toggleDraftHorse(draftIdx, legIdx, horseNo) {
   if (!pool || !draft) return;
   const cur = new Set(draft.selected[legIdx] || []);
   if (cur.has(horseNo)) {
-    if (cur.size <= 1) return; // Her ayakta en az 1 at kalmalı
+    if (cur.size <= 1) return;
     cur.delete(horseNo);
   } else {
     cur.add(horseNo);
@@ -755,18 +879,18 @@ async function saveSingleToFirestore() {
   }
 }
 
+const mkLabel = (forId, txt) => { const l = el("label", "", txt); if (forId) l.htmlFor = forId; return l; };
+
 function renderBuilderTab() {
   const parts = [];
   if (toastMsg) parts.push(el("div", "toast", toastMsg));
 
-  // Mod seçici (Çok Ayaklı / Tekil)
-  const modeCard = el("div", "card coupon",
-    el("div", "row",
-      btn("Altılı & Çoklu Kupon", "pill", () => { builder.mode = "multi"; draw(); }, { "aria-pressed": builder.mode === "multi" }),
-      btn("Tekil Koşu Bahsi", "pill", () => { builder.mode = "single"; draw(); }, { "aria-pressed": builder.mode === "single" })
+  parts.push(
+    el("div", "seg-switch",
+      btn("Altılı & Çoklu Kupon", "", () => { builder.mode = "multi"; draw(); }, { "aria-pressed": builder.mode === "multi" }),
+      btn("Tekil Koşu Bahsi", "", () => { builder.mode = "single"; draw(); }, { "aria-pressed": builder.mode === "single" })
     )
   );
-  parts.push(modeCard);
 
   if (builder.mode === "single") {
     parts.push(...renderSingleBuilder());
@@ -781,7 +905,6 @@ function renderBuilderTab() {
   const pool = currentPool() || pools[0];
   const rMap = racesById();
 
-  // Ayar kartı
   const poolSelect = el("select", "input");
   poolSelect.id = "b-pool";
   poolSelect.name = "pool";
@@ -823,49 +946,50 @@ function renderBuilderTab() {
 
   const settingsCard = el(
     "div",
-    "card coupon",
-    el("div", "field", (() => { const l = el("label", "", "Oyun / Hipodrom"); l.htmlFor = "b-pool"; return l; })(), poolSelect),
+    "card coupon sticky-col",
+    el("h2", "", "Kupon Ayarları"),
+    el("div", "field", mkLabel("b-pool", "Oyun / Hipodrom"), poolSelect),
     el("div", "field",
       el("label", "", "Kupon sayısı / mod"),
       el("div", "pill-row",
         ...[
           ["single", "1 Kupon"],
-          ["multi2", "2 Farklı Kupon"],
-          ["multi3", "3 Farklı Kupon"],
-          ["tiers", "200 / 300 / 500 Paketi"],
+          ["multi2", "2 Farklı"],
+          ["multi3", "3 Farklı"],
+          ["tiers", "200 / 300 / 500"],
         ].map(([k, lbl]) =>
           btn(lbl, "pill", () => { builder.planMode = k; recalcDrafts(); draw(); }, { "aria-pressed": builder.planMode === k })
         )
       )
     ),
     builder.planMode !== "tiers" ? el("div", "field",
-      el("label", "", builder.planMode === "single" ? "Bütçe (TL)" : "Toplam bütçe (TL — kuponlara bölünür)"),
+      el("label", "", builder.planMode === "single" ? "Bütçe (TL)" : "Toplam bütçe (TL)"),
       el("div", "pill-row",
         ...[100, 200, 300, 500, 1000].map((v) =>
           btn(`${v} TL`, "pill", () => { builder.budgetTl = v; recalcDrafts(); draw(); }, { "aria-pressed": builder.budgetTl === v })
         )
       ),
       el("div", "split-2",
-        el("div", "field", (() => { const l = el("label", "", "Özel tutar (TL)"); l.htmlFor = "b-budget"; return l; })(), budgetInput),
-        el("div", "field", (() => { const l = el("label", "", "Birim bilet (TL)"); l.htmlFor = "b-unit"; return l; })(), unitInput)
+        el("div", "field", mkLabel("b-budget", "Özel tutar (TL)"), budgetInput),
+        el("div", "field", mkLabel("b-unit", "Birim bilet (TL)"), unitInput)
       )
-    ) : el("div", "field", (() => { const l = el("label", "", "Birim bilet (TL)"); l.htmlFor = "b-unit"; return l; })(), unitInput),
+    ) : el("div", "field", mkLabel("b-unit", "Birim bilet (TL)"), unitInput),
     (builder.planMode === "single" || builder.planMode === "tiers") ? el("div", "field",
       el("label", "", "Otomatik strateji"),
       el("div", "pill-row",
         ...[
           ["model", "Model V10"],
           ["surpriz", "Sürpriz / Değer"],
-          ["agf", "AGF (Kalabalık)"],
+          ["agf", "AGF"],
         ].map(([k, lbl]) =>
           btn(lbl, "pill", () => { builder.strategy = k; recalcDrafts(); draw(); }, { "aria-pressed": builder.strategy === k })
         )
       )
     ) : null,
     el("div", "row",
-      btn("Kuponu Yeniden Hesapla", "btn", () => { recalcDrafts(); draw(); }),
+      btn("Yeniden Hesapla", "btn", () => { recalcDrafts(); draw(); }),
       builder.drafts.length > 1 ? btn(
-        builder.savingIdx === "all" ? "Kaydediliyor…" : `Tümünü Kaydet (${builder.drafts.length} kupon)`,
+        builder.savingIdx === "all" ? "Kaydediliyor…" : `Tümünü Kaydet (${builder.drafts.length})`,
         "btn primary",
         async () => {
           builder.savingIdx = "all";
@@ -884,13 +1008,12 @@ function renderBuilderTab() {
       ) : null
     )
   );
-  parts.push(settingsCard);
 
+  const rightCol = el("div", "stack");
   if (builder.drafts.some((d) => d.fallbackAgf)) {
-    parts.push(el("div", "banner", "Bazı ayaklarda V10 sabah tahmini henüz oluşmadığı için geçici olarak AGF payları kullanılıyor."));
+    rightCol.append(el("div", "banner", "Bazı ayaklarda V10 sabah tahmini henüz oluşmadığı için geçici olarak AGF payları kullanılıyor."));
   }
 
-  // Taslak kupon kartları (her biri elle düzenlenebilir)
   builder.drafts.forEach((draft, dIdx) => {
     const kExpr = (draft.k || []).join("×");
     const probTxt = draft.hitProb != null ? `%${(draft.hitProb * 100).toFixed(1)}` : "—";
@@ -909,67 +1032,69 @@ function renderBuilderTab() {
       const pills = sortedRunners.map((h) => {
         const active = selSet.has(h.n);
         const pct = h.p != null ? `M%${Math.round(h.p * 100)}` : (h.agf != null ? `A%${Math.round(h.agf)}` : "");
-        const b = btn("", "hbtn", () => toggleDraftHorse(dIdx, legIdx, h.n), {
-          "aria-pressed": active,
-          disabled: h.out,
-        });
-        b.append(
-          el("span", "hn", String(h.n)),
-          h.name ? el("span", "", shortName(h.name)) : null,
-          pct ? el("span", "hp", pct) : null
+        return btn(
+          [
+            el("span", "hn", String(h.n)),
+            h.name ? el("span", "", shortName(h.name)) : null,
+            pct ? el("span", "hp", pct) : null,
+          ],
+          "hbtn",
+          () => toggleDraftHorse(dIdx, legIdx, h.n),
+          { "aria-pressed": active, disabled: h.out }
         );
-        return b;
       });
       return el(
         "div",
         "leg-box",
         el("div", "leg-head",
           el("b", "", `${r?.no || pool.start + legIdx}. koşu · ${r?.post || "--:--"}`),
-          el("span", "soft", `${selSet.size} at seçili · dokunarak ekle/çıkar`)
+          el("span", "soft", `${selSet.size} at`)
         ),
         el("div", "horse-grid", ...pills)
       );
     });
 
-    const card = el(
-      "div",
-      "card coupon",
-      el("div", "top",
-        el("b", "", draft.customLabel || `${pool.city} ${pool.name}`),
-        el("span", "badge", strategyLabel(draft.isManual ? "manual" : draft.strategy))
-      ),
-      el("div", "summary-bar",
-        el("span", "", `${kExpr} = ${whole.format(draft.combos)} komb.`),
-        el("b", "", `${money.format(draft.cost)} TL`),
-        el("span", "", `Tahmini tutma: ${probTxt}`)
-      ),
-      ...legEls,
-      el("div", "field", el("label", "", "Not / etiket"), noteInput),
-      el("div", "row",
-        btn(
-          builder.savingIdx === dIdx ? "Kaydediliyor…" : "Bu Kuponu Kaydet",
-          "btn primary",
-          async () => {
-            builder.savingIdx = dIdx;
-            draw();
-            try {
-              await saveDraftToFirestore(draft, pool);
-              showToast(`Kaydedildi ✓ (${money.format(draft.cost)} TL)`);
-            } catch {
-              showToast("Kayıt sırasında hata oluştu. Tekrar deneyin.");
-            } finally {
-              builder.savingIdx = null;
-              draw();
-            }
-          },
-          { disabled: builder.savingIdx !== null || draft.combos < 1 }
+    rightCol.append(
+      el("div", "card coupon",
+        el("div", "top",
+          el("b", "", draft.customLabel || `${pool.city} ${pool.name}`),
+          el("span", "badge accent", strategyLabel(draft.isManual ? "manual" : draft.strategy))
         ),
-        draft.isManual ? btn("Otomatiğe Dön", "btn sm", () => { recalcDrafts(); draw(); }) : null
+        el("div", "summary-bar",
+          el("span", "", `${kExpr} = ${whole.format(draft.combos)} komb.`),
+          el("b", "", `${money.format(draft.cost)} TL`),
+          el("span", "", `Tahmini tutma: ${probTxt}`)
+        ),
+        ...legEls,
+        el("div", "draft-footer",
+          el("div", "field", el("label", "", "Not / etiket"), noteInput),
+          el("div", "row",
+            btn(
+              builder.savingIdx === dIdx ? "Kaydediliyor…" : "Bu Kuponu Kaydet",
+              "btn primary",
+              async () => {
+                builder.savingIdx = dIdx;
+                draw();
+                try {
+                  await saveDraftToFirestore(draft, pool);
+                  showToast(`Kaydedildi ✓ (${money.format(draft.cost)} TL)`);
+                } catch {
+                  showToast("Kayıt sırasında hata oluştu. Tekrar deneyin.");
+                } finally {
+                  builder.savingIdx = null;
+                  draw();
+                }
+              },
+              { disabled: builder.savingIdx !== null || draft.combos < 1 }
+            ),
+            draft.isManual ? btn("Otomatiğe Dön", "btn sm", () => { recalcDrafts(); draw(); }) : null
+          )
+        )
       )
     );
-    parts.push(card);
   });
 
+  parts.push(el("div", "split-workspace", settingsCard, rightCol));
   return parts;
 }
 
@@ -980,6 +1105,7 @@ function renderSingleBuilder() {
   builder.singleRaceId = r.id;
 
   const raceSel = el("select", "input");
+  raceSel.id = "s-race";
   for (const item of races) {
     const opt = el("option", "", `${item.post || "--:--"} · ${item.city} ${item.no}. koşu`);
     opt.value = item.id;
@@ -995,6 +1121,7 @@ function renderSingleBuilder() {
   const stakeInput = el("input", "input");
   stakeInput.type = "text";
   stakeInput.inputMode = "numeric";
+  stakeInput.id = "s-stake";
   stakeInput.value = String(builder.singleStake);
   stakeInput.addEventListener("input", () => {
     builder.singleStake = parsePositiveNum(stakeInput.value, builder.singleStake);
@@ -1003,32 +1130,16 @@ function renderSingleBuilder() {
   const noteInput = el("input", "input");
   noteInput.type = "text";
   noteInput.maxLength = 200;
+  noteInput.id = "s-note";
   noteInput.placeholder = "Not (isteğe bağlı)";
   noteInput.value = builder.singleNote;
   noteInput.addEventListener("input", () => { builder.singleNote = noteInput.value; });
 
-  const sortedRunners = [...(r.runners || [])].sort((a, b) => (b.p ?? b.agf ?? 0) - (a.p ?? a.agf ?? 0) || a.n - b.n);
-  const horseBtns = sortedRunners.map((h) => {
-    const idx = builder.singleSelected.indexOf(h.n);
-    const active = idx >= 0;
-    const pct = h.p != null ? `M%${Math.round(h.p * 100)}` : (h.agf != null ? `A%${Math.round(h.agf)}` : "");
-    const b = btn("", "hbtn", () => {
-      if (active) builder.singleSelected.splice(idx, 1);
-      else builder.singleSelected.push(h.n);
-      draw();
-    }, { "aria-pressed": active, disabled: h.out });
-    b.append(
-      el("span", "hn", active && (builder.singleBet === "SIRALI İKİLİ" || builder.singleBet === "ÜÇLÜ BAHİS") ? `${idx + 1}. #${h.n}` : String(h.n)),
-      h.name ? el("span", "", shortName(h.name)) : null,
-      pct ? el("span", "hp", pct) : null
-    );
-    return b;
-  });
-
-  const card = el(
+  const leftCard = el(
     "div",
-    "card coupon",
-    el("div", "field", el("label", "", "Koşu"), raceSel),
+    "card coupon sticky-col",
+    el("h2", "", "Tekil Bahis Ayarları"),
+    el("div", "field", mkLabel("s-race", "Koşu"), raceSel),
     el("div", "field",
       el("label", "", "Bahis türü"),
       el("div", "pill-row",
@@ -1038,7 +1149,7 @@ function renderSingleBuilder() {
       )
     ),
     el("div", "field",
-      el("label", "", "Toplam bahis tutarı (TL)"),
+      mkLabel("s-stake", "Toplam bahis tutarı (TL)"),
       el("div", "pill-row",
         ...[50, 100, 200, 500].map((v) =>
           btn(`${v} TL`, "pill", () => { builder.singleStake = v; draw(); }, { "aria-pressed": builder.singleStake === v })
@@ -1046,22 +1157,48 @@ function renderSingleBuilder() {
       ),
       stakeInput
     ),
-    el("div", "leg-box",
-      el("div", "leg-head",
-        el("b", "", `At seç (${builder.singleSelected.length} seçili)`),
-        el("span", "soft", builder.singleBet === "SIRALI İKİLİ" ? "1. ve 2. sırayla seç" : builder.singleBet === "ÜÇLÜ BAHİS" ? "3 at seç (6 sıra)" : "Dokunarak seç")
-      ),
-      el("div", "horse-grid", ...horseBtns)
-    ),
-    el("div", "field", el("label", "", "Not"), noteInput),
+    el("div", "field", mkLabel("s-note", "Not"), noteInput),
     btn(
       builder.savingIdx === "single" ? "Kaydediliyor…" : "Tekil Bahsi Kaydet",
       "btn primary",
       saveSingleToFirestore,
-      { disabled: builder.savingIdx !== null }
+      { disabled: builder.savingIdx !== null, style: "width:100%" }
     )
   );
-  return [card];
+
+  const sortedRunners = [...(r.runners || [])].sort((a, b) => (b.p ?? b.agf ?? 0) - (a.p ?? a.agf ?? 0) || a.n - b.n);
+  const horseBtns = sortedRunners.map((h) => {
+    const idx = builder.singleSelected.indexOf(h.n);
+    const active = idx >= 0;
+    const pct = h.p != null ? `M%${Math.round(h.p * 100)}` : (h.agf != null ? `A%${Math.round(h.agf)}` : "");
+    return btn(
+      [
+        el("span", "hn", active && (builder.singleBet === "SIRALI İKİLİ" || builder.singleBet === "ÜÇLÜ BAHİS") ? `${idx + 1}. #${h.n}` : String(h.n)),
+        h.name ? el("span", "", shortName(h.name)) : null,
+        pct ? el("span", "hp", pct) : null,
+      ],
+      "hbtn",
+      () => {
+        if (active) builder.singleSelected.splice(idx, 1);
+        else builder.singleSelected.push(h.n);
+        draw();
+      },
+      { "aria-pressed": active, disabled: h.out }
+    );
+  });
+
+  const rightCard = el(
+    "div",
+    "card coupon",
+    el("div", "top",
+      el("h2", "", `${r.city} ${r.no}. koşu · ${r.post || "--:--"}`),
+      el("span", "badge accent", `${builder.singleSelected.length} at seçili`)
+    ),
+    el("p", "soft", builder.singleBet === "SIRALI İKİLİ" ? "1. ve 2. sırayla iki at seçin." : builder.singleBet === "ÜÇLÜ BAHİS" ? "3 at seçin (6 sıra kombine edilir)." : "Oynamak istediğiniz atlara dokunun."),
+    el("div", "horse-grid", ...horseBtns)
+  );
+
+  return [el("div", "split-workspace", leftCard, rightCard)];
 }
 
 // ---------------------------------------------------------------- Kuponlarım + Kişisel Karne
@@ -1080,19 +1217,25 @@ function renderMyCouponsTab() {
     return parts;
   }
 
-  // Kişisel Karne (otomatik sistemden tamamen ayrı)
   const pk = buildPersonalKarne(savedCoupons, dayResults);
   const t = pk.total;
+  const hitRate = t.n ? `%${Math.round((100 * t.hit) / t.n)}` : "—";
   const karneCard = el(
     "div",
     "card coupon",
     el("div", "top",
-      el("b", "", "Kişisel Karnem"),
-      t.n ? el("span", t.net > 0 ? "res win" : t.net < 0 ? "res lose" : "res", signed(t.net)) : el("span", "soft", "sonuç bekleniyor")
+      el("h2", "", "Kişisel Karnem"),
+      t.wait ? el("span", "badge", `${t.wait} bekliyor`) : null
     ),
-    t.n ? el("div", "name", `${t.hit}/${t.n} kupon tuttu · isabet %${Math.round((100 * t.hit) / t.n)}`) : null,
-    t.n ? el("div", "who", `Yatan ${money.format(t.stake)} TL · dönen ${money.format(t.ret)} TL`) : null,
-    t.wait ? el("div", "who", `${t.wait} kayıtlı kupon sonuç bekliyor`) : null
+    el("div", "kpi-grid",
+      el("div", "kpi-tile", el("div", "kpi-label", "Sonuçlanan"), el("div", "kpi-val", t.n ? `${t.hit}/${t.n}` : "0")),
+      el("div", "kpi-tile", el("div", "kpi-label", "İsabet"), el("div", "kpi-val", hitRate)),
+      el("div", "kpi-tile", el("div", "kpi-label", "Yatan / Dönen"), el("div", "kpi-val", `${whole.format(t.stake)} / ${whole.format(t.ret)} TL`)),
+      el("div", "kpi-tile",
+        el("div", "kpi-label", "Net"),
+        el("div", `kpi-val ${t.net > 0 ? "res win" : t.net < 0 ? "res lose" : ""}`, t.n ? signed(t.net) : "—")
+      )
+    )
   );
   if (pk.days.length > 1) {
     for (const d of pk.days.slice(0, 7)) {
@@ -1110,11 +1253,10 @@ function renderMyCouponsTab() {
   }
   parts.push(karneCard);
 
-  // Tarih filtresi
   const dates = [...new Set(savedCoupons.map((c) => c.date))].sort((a, b) => b.localeCompare(a));
   if (dates.length > 1) {
     parts.push(
-      el("div", "pill-row",
+      el("div", "section-wrap pill-row",
         btn(`Tümü (${savedCoupons.length})`, "pill", () => { savedDateFilter = "all"; draw(); }, { "aria-pressed": savedDateFilter === "all" }),
         ...dates.slice(0, 6).map((d) =>
           btn(trDate(d), "pill", () => { savedDateFilter = d; draw(); }, { "aria-pressed": savedDateFilter === d })
@@ -1124,7 +1266,7 @@ function renderMyCouponsTab() {
   }
 
   const shown = savedDateFilter === "all" ? savedCoupons : savedCoupons.filter((c) => c.date === savedDateFilter);
-  for (const c of shown) {
+  const couponCards = shown.map((c) => {
     const ev = evaluateSavedCoupon(c, dayResults[c.date]);
     const savedTime = c.created_at_ms
       ? new Intl.DateTimeFormat("tr-TR", { timeZone: "Europe/Istanbul", hour: "2-digit", minute: "2-digit" }).format(new Date(c.created_at_ms))
@@ -1147,28 +1289,32 @@ function renderMyCouponsTab() {
       : decided.length ? el("div", "outcome soft", `${ok}/${decided.length} ayak tuttu, ${c.legs.length - decided.length} ayak kaldı`)
       : el("div", "outcome soft", "Sonuç bekleniyor");
 
-    parts.push(
-      el("div", "card coupon",
-        el("div", "top",
-          el("div", "",
-            el("b", "", c.title),
-            " ",
-            el("span", "badge", strategyLabel(c.strategy)),
-            ev.late ? " " : null,
-            ev.late ? el("span", "badge warn", "geç kayıt") : null
-          ),
-          btn("Sil", "btn sm danger", () => askDeleteCoupon(c))
+    return el("div", "card coupon",
+      el("div", "top",
+        el("div", "",
+          el("b", "", c.title),
+          " ",
+          el("span", "badge accent", strategyLabel(c.strategy)),
+          ev.late ? " " : null,
+          ev.late ? el("span", "badge warn", "geç kayıt") : null
         ),
-        el("div", "soft",
-          `${trDate(c.date)} · ${c.city} · ${whole.format(c.combos)} komb. · ${money.format(c.cost_tl)} TL` +
-          (savedTime ? ` · kayıt ${savedTime}` : "")
-        ),
-        c.note ? el("div", "who", `Not: ${c.note}`) : null,
-        grid,
-        outcome
-      )
+        btn(svgIcon("ico-trash", "ico-sm"), "icon-btn logout-btn", () => askDeleteCoupon(c), {
+          "aria-label": "Kuponu sil",
+          title: "Kuponu sil",
+          style: "width:36px;height:36px",
+        })
+      ),
+      el("div", "soft",
+        `${trDate(c.date)} · ${c.city} · ${whole.format(c.combos)} komb. · ${money.format(c.cost_tl)} TL` +
+        (savedTime ? ` · kayıt ${savedTime}` : "")
+      ),
+      c.note ? el("div", "who", `Not: ${c.note}`) : null,
+      grid,
+      outcome
     );
-  }
+  });
+
+  parts.push(el("div", "section-wrap grid-2", ...couponCards));
   return parts;
 }
 
@@ -1196,7 +1342,6 @@ async function handleAddMember(e) {
   draw();
   let helperApp = null;
   try {
-    // İkincil Firebase App ile kullanıcı açılır; yöneticinin mevcut oturumu kapanmaz.
     helperApp = initializeApp(firebaseConfig, `admin-helper-${Date.now()}`);
     const helperAuth = getAuth(helperApp);
     const cred = await createUserWithEmailAndPassword(helperAuth, email, password);
@@ -1291,8 +1436,6 @@ function renderAdminTab() {
   nameIn.value = adminFormState.name;
   nameIn.addEventListener("input", () => { adminFormState.name = nameIn.value; });
 
-  const mkLabel = (forId, txt) => { const l = el("label", "", txt); l.htmlFor = forId; return l; };
-
   const form = el(
     "form",
     "",
@@ -1301,10 +1444,19 @@ function renderAdminTab() {
       mkLabel("adm-pass", "Şifre"),
       el("div", "pass-wrap",
         passIn,
-        btn(adminFormState.showPass ? "Gizle" : "Göster", "btn", () => {
-          adminFormState.showPass = !adminFormState.showPass;
-          draw();
-        }, { "aria-pressed": adminFormState.showPass })
+        btn(
+          svgIcon(adminFormState.showPass ? "ico-eye-off" : "ico-eye"),
+          "pass-toggle",
+          () => {
+            adminFormState.showPass = !adminFormState.showPass;
+            draw();
+          },
+          {
+            "aria-pressed": adminFormState.showPass,
+            "aria-label": adminFormState.showPass ? "Şifreyi gizle" : "Şifreyi göster",
+            title: adminFormState.showPass ? "Şifreyi gizle" : "Şifreyi göster",
+          }
+        )
       )
     ),
     el("div", "field", mkLabel("adm-name", "Ad (isteğe bağlı)"), nameIn),
@@ -1329,12 +1481,12 @@ function renderAdminTab() {
   errEl.setAttribute("role", "status");
   errEl.setAttribute("aria-live", "polite");
 
-  parts.push(
-    el("div", "card coupon",
-      el("h2", "", "Yeni Üye Ekle"),
-      el("p", "soft", "Eklenen kişi belirlediğiniz e-posta ve şifreyle hemen giriş yapabilir."),
-      form
-    )
+  const addCard = el(
+    "div",
+    "card coupon sticky-col",
+    el("h2", "", "Yeni Üye Ekle"),
+    el("p", "soft", "Eklenen kişi belirlediğiniz e-posta ve şifreyle hemen giriş yapabilir."),
+    form
   );
 
   const listCard = el("div", "card coupon", el("h2", "", `Kayıtlı Üyeler (${membersList.length})`));
@@ -1346,26 +1498,30 @@ function renderAdminTab() {
       listCard.append(
         el("div", "bet",
           el("div", "top",
-            el("div", "",
-              el("b", "", m.name || m.email),
-              " ",
-              el("span", "badge", m.role === "admin" ? "Yönetici" : "Üye"),
-              " ",
-              el("span", m.active ? "res win" : "res lose", m.active ? "Aktif" : "Pasif")
+            el("div", "member-row",
+              el("div", "mini-avatar", initialsOf(m.name, m.email)),
+              el("div", "",
+                el("div", "row",
+                  el("b", "", m.name || m.email),
+                  el("span", m.role === "admin" ? "badge accent" : "badge", m.role === "admin" ? "Yönetici" : "Üye"),
+                  el("span", m.active ? "res win" : "res lose", m.active ? "Aktif" : "Pasif")
+                ),
+                el("div", "who", `${m.email} · ${formatTrTimestamp(m.createdAt)}`)
+              )
             ),
-            isSelf ? el("span", "soft", "Siz") : btn(
+            isSelf ? el("span", "badge", "Siz") : btn(
               adminFormState.togglingUid === m.uid ? "…" : (m.active ? "Pasif Yap" : "Etkinleştir"),
               m.active ? "btn sm danger" : "btn sm",
               () => toggleMemberActive(m),
               { disabled: adminFormState.togglingUid !== null }
             )
-          ),
-          el("div", "who", m.email)
+          )
         )
       );
     }
   }
-  parts.push(listCard);
+
+  parts.push(el("div", "split-workspace", addCard, listCard));
   return parts;
 }
 
@@ -1373,13 +1529,12 @@ function renderAdminTab() {
 const nextRace = () => (data?.races || []).find((r) => startMs(r.post) > Date.now());
 
 function updateStatusLine() {
-  const who = currentMember?.name || currentUser?.email || "";
   if (!data) {
-    statusEl.textContent = who ? `${who} · Yükleniyor…` : "Yükleniyor…";
+    statusEl.textContent = currentUser ? "Günün verisi yükleniyor…" : "Devam etmek için giriş yapın.";
     return;
   }
   statusEl.textContent =
-    `${who} · ${trDate(data.date)} · güncelleme ${(data.generated_at || "").slice(11, 16)}` +
+    `${trDate(data.date)} · güncelleme ${(data.generated_at || "").slice(11, 16)}` +
     (failed ? " · bağlantı sorunu, tekrar denenecek" : "");
 }
 
@@ -1387,32 +1542,11 @@ function draw() {
   if (!currentUser) return;
   appEl.replaceChildren();
   if (!data) {
-    appEl.append(el("div", "card coupon soft", "Günün verisi yükleniyor…"));
+    appEl.append(el("div", "section-wrap card coupon soft", "Günün verisi yükleniyor…"));
     return;
   }
 
-  if (tab !== "builder" && tab !== "my" && tab !== "admin") {
-    if (data.date !== today()) {
-      appEl.append(el("div", "banner", `Bugünün kuponları henüz hazır değil (genellikle 10:40 civarında gelir). Aşağıda ${trDate(data.date)} günü ve sonuçları var.`));
-    } else {
-      const ready = (data.altili || []).length || (data.multi || []).length || (data.races || []).some((r) => (r.morning || []).length);
-      if (!ready && Date.now() < Date.parse(`${data.date}T12:00:00+03:00`)) {
-        appEl.append(el("div", "banner", "Sabah kuponları hazırlanıyor, genellikle 10:40 civarında gelir."));
-      }
-      const next = nextRace();
-      if (next) {
-        appEl.append(el("section", "card hero",
-          el("div", "soft", `Sıradaki koşu · ${next.post} · ${raceName(next)}`),
-          timer(next.post, "count"),
-          ...raceBody(next)
-        ));
-      } else {
-        appEl.append(el("div", "banner", "Bugün başlayacak koşu kalmadı."));
-      }
-    }
-  }
-
-  const nav = el("nav");
+  const nav = el("nav", "tabs");
   const tabs = [
     ["races", "Koşular"],
     ["altili", "Altılı"],
@@ -1430,22 +1564,62 @@ function draw() {
   }
   appEl.append(nav);
 
-  let list = [];
-  if (tab === "races") list = (data.races || []).map(raceCard);
-  else if (tab === "altili") list = (data.altili || []).map((c) => couponCard(c, `Altılı (${c.cost} TL)`));
-  else if (tab === "multi") list = (data.multi || []).map((c) => couponCard(c, `${c.name} (${c.combos} komb.)`));
-  else if (tab === "builder") list = renderBuilderTab();
-  else if (tab === "my") list = renderMyCouponsTab();
-  else if (tab === "admin" && currentMember?.role === "admin") list = renderAdminTab();
-  else list = autoScorecard();
-
-  if (tab === "altili" || tab === "multi") {
-    (data.late || [])
-      .filter((c) => startMs(c.post) > Date.now())
-      .forEach((c) => list.push(el("div", "card coupon soft", `${c.city} kuponları ilk koşudan yaklaşık 1 saat önce gelecek (${c.at} civarı).`)));
+  // Aktif sekme mobilde görünür alana kaydırılsın
+  const activeTabBtn = nav.querySelector("[aria-selected=true]");
+  if (activeTabBtn && activeTabBtn.scrollIntoView) {
+    activeTabBtn.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
 
-  appEl.append(...(list.length ? list : [el("div", "card coupon soft", tab === "karne" ? "Karne henüz hazır değil." : "Henüz kupon yok.")]));
+  if (tab !== "builder" && tab !== "my" && tab !== "admin") {
+    if (data.date !== today()) {
+      appEl.append(el("div", "banner", `Bugünün kuponları henüz hazır değil (genellikle 10:40 civarında gelir). Aşağıda ${trDate(data.date)} günü ve sonuçları var.`));
+    } else {
+      const ready = (data.altili || []).length || (data.multi || []).length || (data.races || []).some((r) => (r.morning || []).length);
+      if (!ready && Date.now() < Date.parse(`${data.date}T12:00:00+03:00`)) {
+        appEl.append(el("div", "banner", "Sabah kuponları hazırlanıyor, genellikle 10:40 civarında gelir."));
+      }
+      const next = nextRace();
+      if (next) {
+        appEl.append(el("section", "card hero",
+          el("div", "hero-head",
+            el("div", "soft", `Sıradaki koşu · ${next.post} · ${raceName(next)}`),
+            timer(next.post, "count")
+          ),
+          ...raceBody(next)
+        ));
+      } else {
+        appEl.append(el("div", "banner", "Bugün başlayacak koşu kalmadı."));
+      }
+    }
+  }
+
+  const content = el("div", "section-wrap");
+  if (tab === "races") {
+    const cards = (data.races || []).map(raceCard);
+    content.append(cards.length ? el("div", "grid-2", ...cards) : el("div", "card coupon soft", "Henüz koşu yok."));
+  } else if (tab === "altili") {
+    const cards = (data.altili || []).map((c) => couponCard(c, `Altılı (${c.cost} TL)`));
+    (data.late || [])
+      .filter((c) => startMs(c.post) > Date.now())
+      .forEach((c) => cards.push(el("div", "card coupon soft", `${c.city} kuponları ilk koşudan yaklaşık 1 saat önce gelecek (${c.at} civarı).`)));
+    content.append(cards.length ? el("div", "grid-2", ...cards) : el("div", "card coupon soft", "Henüz altılı kuponu yok."));
+  } else if (tab === "multi") {
+    const cards = (data.multi || []).map((c) => couponCard(c, `${c.name} (${c.combos} komb.)`));
+    (data.late || [])
+      .filter((c) => startMs(c.post) > Date.now())
+      .forEach((c) => cards.push(el("div", "card coupon soft", `${c.city} kuponları ilk koşudan yaklaşık 1 saat önce gelecek (${c.at} civarı).`)));
+    content.append(cards.length ? el("div", "grid-2", ...cards) : el("div", "card coupon soft", "Henüz çoklu kupon yok."));
+  } else if (tab === "builder") {
+    content.append(...renderBuilderTab());
+  } else if (tab === "my") {
+    content.append(...renderMyCouponsTab());
+  } else if (tab === "admin" && currentMember?.role === "admin") {
+    content.append(...renderAdminTab());
+  } else {
+    content.append(...autoScorecard());
+  }
+
+  appEl.append(content);
   updateTimers();
   updateStatusLine();
 }
