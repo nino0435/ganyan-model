@@ -64,7 +64,19 @@ let savedCoupons = [];
 let membersList = [];
 let dayResults = {};
 let savedDateFilter = "all";
+const DEFAULT_USER_DOMAIN = "@ganyan.uye";
+function toAuthEmail(raw) {
+  const s = String(raw || "").trim().toLowerCase();
+  if (!s) return "";
+  return s.includes("@") ? s : `${s}${DEFAULT_USER_DOMAIN}`;
+}
+function displayUsername(email) {
+  const s = String(email || "");
+  return s.endsWith(DEFAULT_USER_DOMAIN) ? s.slice(0, -DEFAULT_USER_DOMAIN.length) : s;
+}
+
 let toastMsg = "";
+let toastAction = null;
 let toastTimer = null;
 let pendingDeleteId = null;
 
@@ -179,14 +191,39 @@ function mark(res, pay) {
   return null;
 }
 
-function showToast(msg) {
+function showToast(msg, action = null) {
   toastMsg = msg;
+  toastAction = action;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => {
     toastMsg = "";
+    toastAction = null;
     if (tab === "builder" || tab === "my" || tab === "admin") draw();
-  }, 3500);
+  }, 4500);
   draw();
+}
+
+function renderToast() {
+  if (!toastMsg) return null;
+  return el("div", "toast",
+    el("span", "", toastMsg),
+    toastAction ? btn(toastAction.label, "toast-link", () => {
+      const fn = toastAction.onClick;
+      toastMsg = "";
+      toastAction = null;
+      fn();
+    }) : null
+  );
+}
+
+async function copyCouponText(title, legsTextLines, footerLine = "") {
+  const text = [title, ...legsTextLines, footerLine].filter(Boolean).join("\n");
+  try {
+    await navigator.clipboard.writeText(text);
+    showToast("Kupon metni kopyalandı ✓");
+  } catch {
+    showToast("Kopyalama desteklenmedi.");
+  }
 }
 
 function parsePositiveNum(str, fallback) {
@@ -302,11 +339,12 @@ passInput.addEventListener("input", () => { loginError.textContent = ""; passInp
 loginForm.addEventListener("submit", async (e) => {
   e.preventDefault();
   loginError.textContent = "";
-  const email = emailInput.value.trim();
+  const rawUser = emailInput.value.trim();
+  const authEmail = toAuthEmail(rawUser);
   const pass = passInput.value;
-  if (!email || !emailInput.checkValidity()) {
+  if (!rawUser || /\s/.test(rawUser) || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(authEmail)) {
     emailInput.setAttribute("aria-invalid", "true");
-    loginError.textContent = "Geçerli bir e-posta adresi girin.";
+    loginError.textContent = "Geçerli bir kullanıcı adı girin.";
     emailInput.focus();
     return;
   }
@@ -319,12 +357,12 @@ loginForm.addEventListener("submit", async (e) => {
   loginSubmit.disabled = true;
   loginSubmit.textContent = "Giriş yapılıyor…";
   try {
-    await signInWithEmailAndPassword(auth, email, pass);
+    await signInWithEmailAndPassword(auth, authEmail, pass);
     passInput.value = "";
   } catch (err) {
     const code = err?.code || "";
     if (code === "auth/invalid-credential" || code === "auth/wrong-password" || code === "auth/user-not-found") {
-      loginError.textContent = "E-posta veya şifre hatalı.";
+      loginError.textContent = "Kullanıcı adı veya şifre hatalı.";
     } else if (code === "auth/too-many-requests") {
       loginError.textContent = "Çok fazla deneme yapıldı. Biraz bekleyip tekrar deneyin.";
     } else if (code === "auth/user-disabled") {
@@ -363,7 +401,7 @@ function openProfileModal() {
       )
     ),
     el("div", "profile-list",
-      el("div", "profile-row", el("span", "k", "E-posta"), el("span", "v", currentMember.email || currentUser.email)),
+      el("div", "profile-row", el("span", "k", "Kullanıcı adı"), el("span", "v", displayUsername(currentMember.email || currentUser.email))),
       el("div", "profile-row", el("span", "k", "Yetki"), el("span", "v", roleLabel)),
       el("div", "profile-row", el("span", "k", "Kayıtlı kuponlarım"), el("span", "v", karneSummary)),
       el("div", "profile-row", el("span", "k", "Üyelik tarihi"), el("span", "v", formatTrTimestamp(currentMember.createdAt)))
@@ -706,6 +744,7 @@ function autoScorecard() {
     out.push(
       el("div", "card coupon",
         el("h2", "", `Otomatik Sistem Toplam · ${days.length} gün`),
+        el("p", "soft", "15 sanal kumarbazın otomatik takip karnesidir; kendi kayıtlarınız Kuponlarım sekmesindedir."),
         el("div", "grid-2", ...summaryCols)
       )
     );
@@ -863,7 +902,7 @@ async function saveSingleToFirestore() {
     await addDoc(collection(db, "users", currentUser.uid, "coupons"), payload);
     builder.singleSelected = [];
     builder.singleNote = "";
-    showToast("Tekil kupon Kuponlarım defterine kaydedildi ✓");
+    showToast("Tekil kupon kaydedildi ✓", { label: "Kuponlarım’da Gör", onClick: () => { tab = "my"; draw(); } });
   } catch {
     showToast("Kayıt sırasında hata oluştu. Tekrar deneyin.");
   } finally {
@@ -874,9 +913,17 @@ async function saveSingleToFirestore() {
 
 const mkLabel = (forId, txt) => { const l = el("label", "", txt); if (forId) l.htmlFor = forId; return l; };
 
+const PLAN_HINTS = {
+  single: "Verdiğiniz bütçeyle en yüksek tutturma olasılıklı tek kupon üretir.",
+  multi2: "Bütçeyi 2 kupona böler: Ana kupon + tek ayakları sigortalayan 2. kupon.",
+  multi3: "Bütçeyi 3 kupona böler: Ana kupon + Sigorta kuponu + Sürpriz/Değer kuponu.",
+  tiers: "Aynı oyun için 200 TL, 300 TL ve 500 TL kademelerini yan yana üretir.",
+};
+
 function renderBuilderTab() {
   const parts = [];
-  if (toastMsg) parts.push(el("div", "toast", toastMsg));
+  const tEl = renderToast();
+  if (tEl) parts.push(tEl);
 
   parts.push(
     el("div", "seg-switch",
@@ -953,7 +1000,8 @@ function renderBuilderTab() {
         ].map(([k, lbl]) =>
           btn(lbl, "pill", () => { builder.planMode = k; recalcDrafts(); draw(); }, { "aria-pressed": builder.planMode === k })
         )
-      )
+      ),
+      el("div", "hint-line", PLAN_HINTS[builder.planMode] || "")
     ),
     builder.planMode !== "tiers" ? el("div", "field",
       el("label", "", builder.planMode === "single" ? "Bütçe (TL)" : "Toplam bütçe (TL)"),
@@ -989,7 +1037,7 @@ function renderBuilderTab() {
           draw();
           try {
             for (const d of builder.drafts) await saveDraftToFirestore(d, pool);
-            showToast(`${builder.drafts.length} kupon Kuponlarım defterine kaydedildi ✓`);
+            showToast(`${builder.drafts.length} kupon kaydedildi ✓`, { label: "Kuponlarım’da Gör", onClick: () => { tab = "my"; draw(); } });
           } catch {
             showToast("Kayıt sırasında hata oluştu. Tekrar deneyin.");
           } finally {
@@ -1058,6 +1106,7 @@ function renderBuilderTab() {
           el("b", "", `${money.format(draft.cost)} TL`),
           el("span", "", `Tahmini tutma: ${probTxt}`)
         ),
+        el("div", "hint-line", "M%: model ihtimali · A%: halk (AGF) · At kutularına dokunarak ekle veya çıkar."),
         ...legEls,
         el("div", "draft-footer",
           el("div", "field", el("label", "", "Not / etiket"), noteInput),
@@ -1070,7 +1119,7 @@ function renderBuilderTab() {
                 draw();
                 try {
                   await saveDraftToFirestore(draft, pool);
-                  showToast(`Kaydedildi ✓ (${money.format(draft.cost)} TL)`);
+                  showToast(`Kaydedildi ✓ (${money.format(draft.cost)} TL)`, { label: "Kuponlarım’da Gör", onClick: () => { tab = "my"; draw(); } });
                 } catch {
                   showToast("Kayıt sırasında hata oluştu. Tekrar deneyin.");
                 } finally {
@@ -1080,6 +1129,10 @@ function renderBuilderTab() {
               },
               { disabled: builder.savingIdx !== null || draft.combos < 1 }
             ),
+            btn("Kopyala", "btn sm", () => {
+              const lines = pool.race_ids.map((rid, i) => `${rMap.get(rid)?.no || pool.start + i}. koşu: ${(draft.selected[i] || []).join("-")}`);
+              copyCouponText(`${pool.city} ${pool.name} (${money.format(draft.cost)} TL)`, lines, `${draft.combos} komb.`);
+            }),
             draft.isManual ? btn("Otomatiğe Dön", "btn sm", () => { recalcDrafts(); draw(); }) : null
           )
         )
@@ -1197,7 +1250,8 @@ function renderSingleBuilder() {
 // ---------------------------------------------------------------- Kuponlarım + Kişisel Karne
 function renderMyCouponsTab() {
   const parts = [];
-  if (toastMsg) parts.push(el("div", "toast", toastMsg));
+  const tEl = renderToast();
+  if (tEl) parts.push(tEl);
 
   if (!savedCoupons.length) {
     parts.push(
@@ -1291,11 +1345,17 @@ function renderMyCouponsTab() {
           ev.late ? " " : null,
           ev.late ? el("span", "badge warn", "geç kayıt") : null
         ),
-        btn(svgIcon("ico-trash", "ico-sm"), "icon-btn logout-btn", () => askDeleteCoupon(c), {
-          "aria-label": "Kuponu sil",
-          title: "Kuponu sil",
-          style: "width:36px;height:36px",
-        })
+        el("div", "row",
+          btn("Kopyala", "btn sm", () => {
+            const lines = (c.legs || []).map((l) => `${l.no}. koşu: ${(l.horses || []).join("-")}`);
+            copyCouponText(`${c.title} (${trDate(c.date)})`, lines, `${c.combos} komb.`);
+          }),
+          btn(svgIcon("ico-trash", "ico-sm"), "icon-btn logout-btn", () => askDeleteCoupon(c), {
+            "aria-label": "Kuponu sil",
+            title: "Kuponu sil",
+            style: "width:36px;height:36px",
+          })
+        )
       ),
       el("div", "soft",
         `${trDate(c.date)} · ${c.city} · ${whole.format(c.combos)} komb. · ${money.format(c.cost_tl)} TL` +
@@ -1315,13 +1375,14 @@ function renderMyCouponsTab() {
 async function handleAddMember(e) {
   e.preventDefault();
   adminFormState.error = "";
-  const email = adminFormState.email.trim().toLowerCase();
+  const rawUser = adminFormState.email.trim();
+  const email = toAuthEmail(rawUser);
   const password = adminFormState.password;
-  const name = (adminFormState.name.trim() || email.split("@")[0]).slice(0, 80);
+  const name = (adminFormState.name.trim() || displayUsername(email).split("@")[0]).slice(0, 80);
   const role = adminFormState.role === "admin" ? "admin" : "member";
 
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    adminFormState.error = "Geçerli bir e-posta adresi girin.";
+  if (!rawUser || /\s/.test(rawUser) || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    adminFormState.error = "Geçerli bir kullanıcı adı girin (boşluksuz, örn. ahmet veya serdal@kina.aile).";
     draw();
     return;
   }
@@ -1353,15 +1414,15 @@ async function handleAddMember(e) {
     adminFormState.name = "";
     adminFormState.role = "member";
     adminFormState.showPass = false;
-    showToast(`Üye eklendi ✓ (${email})`);
+    showToast(`Üye eklendi ✓ (${displayUsername(email)})`);
   } catch (err) {
     const code = err?.code || "";
     if (code === "auth/email-already-in-use") {
-      adminFormState.error = "Bu e-posta zaten kayıtlı. Aşağıdaki listeden Aktif/Pasif yapabilirsiniz.";
+      adminFormState.error = "Bu kullanıcı adı zaten kayıtlı. Aşağıdaki listeden Aktif/Pasif yapabilirsiniz.";
     } else if (code === "auth/weak-password") {
       adminFormState.error = "Şifre çok zayıf (en az 6 karakter olmalı).";
     } else if (code === "auth/invalid-email") {
-      adminFormState.error = "Geçersiz e-posta biçimi.";
+      adminFormState.error = "Geçersiz kullanıcı adı biçimi.";
     } else {
       adminFormState.error = "Üye eklenemedi. Yetkinizi ve bağlantınızı kontrol edin.";
     }
@@ -1391,19 +1452,20 @@ async function toggleMemberActive(member) {
 
 function renderAdminTab() {
   const parts = [];
-  if (toastMsg) parts.push(el("div", "toast", toastMsg));
+  const tEl = renderToast();
+  if (tEl) parts.push(tEl);
 
   const emailIn = el("input", "input");
-  emailIn.type = "email";
+  emailIn.type = "text";
   emailIn.id = "adm-email";
-  emailIn.name = "new_email";
+  emailIn.name = "new_username";
   emailIn.autocomplete = "off";
   emailIn.spellcheck = false;
   emailIn.setAttribute("autocorrect", "off");
   emailIn.setAttribute("autocapitalize", "none");
   emailIn.setAttribute("enterkeyhint", "next");
   emailIn.required = true;
-  emailIn.placeholder = "ornek@kina.aile";
+  emailIn.placeholder = "örn. ahmet veya ornek@kina.aile";
   emailIn.value = adminFormState.email;
   emailIn.addEventListener("input", () => { adminFormState.email = emailIn.value; adminFormState.error = ""; });
 
@@ -1432,7 +1494,7 @@ function renderAdminTab() {
   const form = el(
     "form",
     "",
-    el("div", "field", mkLabel("adm-email", "E-posta"), emailIn),
+    el("div", "field", mkLabel("adm-email", "Kullanıcı Adı"), emailIn),
     el("div", "field",
       mkLabel("adm-pass", "Şifre"),
       el("div", "pass-wrap",
@@ -1478,7 +1540,7 @@ function renderAdminTab() {
     "div",
     "card coupon sticky-col",
     el("h2", "", "Yeni Üye Ekle"),
-    el("p", "soft", "Eklenen kişi belirlediğiniz e-posta ve şifreyle hemen giriş yapabilir."),
+    el("p", "soft", "Eklenen kişi belirlediğiniz kullanıcı adı ve şifreyle hemen giriş yapabilir."),
     form
   );
 
@@ -1499,7 +1561,7 @@ function renderAdminTab() {
                   el("span", m.role === "admin" ? "badge accent" : "badge", m.role === "admin" ? "Yönetici" : "Üye"),
                   el("span", m.active ? "res win" : "res lose", m.active ? "Aktif" : "Pasif")
                 ),
-                el("div", "who", `${m.email} · ${formatTrTimestamp(m.createdAt)}`)
+                el("div", "who", `${displayUsername(m.email)} · ${formatTrTimestamp(m.createdAt)}`)
               )
             ),
             isSelf ? el("span", "badge", "Siz") : btn(

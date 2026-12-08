@@ -317,9 +317,15 @@ select.input{
 .btn:disabled{opacity:.55;cursor:not-allowed;transform:none}
 .form-error{color:var(--lose);font-size:.87rem;font-weight:600;min-height:1.25em;margin-top:8px}
 .toast{
-  margin-top:12px;padding:11px 14px;border-radius:12px;background:var(--accent);
+  margin-top:12px;padding:10px 14px;border-radius:12px;background:var(--accent);
   color:var(--on-accent);font-weight:650;font-size:.9rem;
+  display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;
 }
+.toast-link{
+  border:1px solid currentColor;background:transparent;color:inherit;
+  border-radius:8px;padding:4px 10px;font-size:.82rem;font-weight:700;cursor:pointer;
+}
+.hint-line{font-size:.8rem;color:var(--soft);margin-top:6px;line-height:1.35}
 
 /* Kupon Yap controls */
 .seg-switch{
@@ -476,8 +482,8 @@ footer{
     </div>
     <form id="login-form" method="post" novalidate>
       <div class="field">
-        <label for="login-email">E-posta</label>
-        <input class="input" type="email" id="login-email" name="email" autocomplete="username"
+        <label for="login-email">Kullanıcı Adı</label>
+        <input class="input" type="text" id="login-email" name="username" autocomplete="username"
                spellcheck="false" autocorrect="off" autocapitalize="none" enterkeyhint="next" required>
       </div>
       <div class="field">
