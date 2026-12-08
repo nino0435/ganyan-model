@@ -551,6 +551,7 @@ sizeState();
 // ---------------------------------------------------------------- giriş, çıkış & profil diyaloğu
 const authGate = document.getElementById("auth-gate");
 const appEl = document.getElementById("app");
+const navSlot = document.getElementById("nav-slot");
 const statusEl = document.getElementById("status");
 const profileBtn = document.getElementById("profil-btn");
 const profileDialog = document.getElementById("profile-dialog");
@@ -870,6 +871,8 @@ onAuthStateChanged(auth, async (user) => {
   if (!user) {
     stopSession();
     appEl.hidden = true;
+    navSlot.hidden = true;
+    navSlot.replaceChildren();
     profileBtn.hidden = true;
     authGate.hidden = false;
     statusEl.textContent = "Devam etmek için giriş yapın.";
@@ -2893,6 +2896,8 @@ function draw() {
   if (!currentUser) return;
   appEl.replaceChildren();
   if (!data) {
+    navSlot.hidden = true;
+    navSlot.replaceChildren();
     appEl.append(el("div", "section-wrap card coupon soft", "Günün verisi yükleniyor…"));
     return;
   }
@@ -2913,7 +2918,8 @@ function draw() {
     const b = btn(label, "", () => { tab = key; draw(); updateTimers(); }, { "aria-selected": tab === key });
     nav.append(b);
   }
-  appEl.append(nav);
+  navSlot.hidden = false;
+  navSlot.replaceChildren(nav);
 
   if (tab !== "builder" && tab !== "my" && tab !== "admin") {
     if (data.date !== today()) {

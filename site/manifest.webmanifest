@@ -1,0 +1,18 @@
+{
+  "name": "KENTER — At Yarışı Analiz & Bülten",
+  "short_name": "KENTER",
+  "description": "Veriye dayalı at yarışı bülteni, canlı olasılık analizi, değer fırsatları ve kupon kurucu.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#0c100e",
+  "theme_color": "#0f7a47",
+  "lang": "tr",
+  "icons": [
+    {
+      "src": "favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
