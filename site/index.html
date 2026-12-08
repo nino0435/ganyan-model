@@ -153,28 +153,28 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
 .stack > .banner,.stack > .toast{margin-top:0}
 @media (max-width:420px){.header-actions{gap:6px}}
 
-/* Sticky segmented navigation */
+/* Sticky segmented navigation — mobilde kaydırmasız 2 dengeli satır, masaüstünde tek satır */
 nav.tabs{
-  display:flex;gap:5px;align-items:center;
+  display:flex;flex-wrap:wrap;gap:5px;align-items:stretch;
   position:sticky;top:8px;z-index:5;
   margin-top:14px;padding:5px;
   background:var(--card);border:1px solid var(--line);border-radius:14px;
   box-shadow:var(--shadow);
-  overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch;
 }
-nav.tabs::-webkit-scrollbar{display:none}
 nav.tabs button{
-  flex:0 0 auto;min-height:42px;padding:8px 14px;
+  flex:1 1 30%;min-height:42px;padding:8px 6px;
   border:0;border-radius:10px;background:transparent;color:var(--soft);
-  font-size:.88rem;font-weight:600;white-space:nowrap;cursor:pointer;
+  font-size:.84rem;font-weight:600;white-space:nowrap;text-align:center;cursor:pointer;
   transition:background-color .15s,color .15s;
 }
+nav.tabs.t7 button{flex:1 1 22%;font-size:.82rem;padding:8px 4px}
 nav.tabs button:hover{color:var(--ink);background:var(--card-subtle)}
 nav.tabs button[aria-selected=true]{
   background:var(--accent);color:var(--on-accent);font-weight:700;
 }
 @media (min-width:760px){
-  nav.tabs button{flex:1 1 0;text-align:center;padding:8px 10px}
+  nav.tabs{flex-wrap:nowrap}
+  nav.tabs button,nav.tabs.t7 button{flex:1 1 0;font-size:.88rem;padding:8px 10px}
 }
 
 /* Responsive page grids */
@@ -464,9 +464,6 @@ footer{
       <button id="boyut" class="icon-btn" type="button" aria-label="Yazıyı büyüt" title="Yazıyı büyüt">A+</button>
       <button id="tema" class="icon-btn" type="button" aria-label="Açık / koyu tema" title="Tema değiştir">
         <svg class="ico" width="20" height="20" aria-hidden="true"><use id="tema-use" href="#ico-moon"/></svg>
-      </button>
-      <button id="cikis" class="icon-btn logout-btn" type="button" aria-label="Çıkış yap" title="Çıkış yap" hidden>
-        <svg class="ico" width="20" height="20" aria-hidden="true"><use href="#ico-logout"/></svg>
       </button>
       <button id="profil-btn" class="avatar-btn" type="button" aria-label="Profil bilgileri" title="Profil" hidden></button>
     </div>

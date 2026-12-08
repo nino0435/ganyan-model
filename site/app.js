@@ -262,7 +262,6 @@ sizeState();
 const authGate = document.getElementById("auth-gate");
 const appEl = document.getElementById("app");
 const statusEl = document.getElementById("status");
-const logoutBtn = document.getElementById("cikis");
 const profileBtn = document.getElementById("profil-btn");
 const profileDialog = document.getElementById("profile-dialog");
 const profileBody = document.getElementById("profile-body");
@@ -338,10 +337,6 @@ loginForm.addEventListener("submit", async (e) => {
     loginSubmit.disabled = false;
     loginSubmit.textContent = "Giriş Yap";
   }
-});
-
-logoutBtn.addEventListener("click", async () => {
-  await signOut(auth);
 });
 
 function openProfileModal() {
@@ -509,7 +504,6 @@ onAuthStateChanged(auth, async (user) => {
   if (!user) {
     stopSession();
     appEl.hidden = true;
-    logoutBtn.hidden = true;
     profileBtn.hidden = true;
     authGate.hidden = false;
     statusEl.textContent = "Devam etmek için giriş yapın.";
@@ -532,7 +526,6 @@ onAuthStateChanged(auth, async (user) => {
 
     authGate.hidden = true;
     appEl.hidden = false;
-    logoutBtn.hidden = false;
     profileBtn.hidden = false;
     subscribeUserCoupons(user.uid);
     if (currentMember.role === "admin") subscribeMembers();
@@ -1546,7 +1539,6 @@ function draw() {
     return;
   }
 
-  const nav = el("nav", "tabs");
   const tabs = [
     ["races", "Koşular"],
     ["altili", "Altılı"],
@@ -1558,17 +1550,12 @@ function draw() {
   if (currentMember?.role === "admin") {
     tabs.push(["admin", "Üyeler"]);
   }
+  const nav = el("nav", tabs.length >= 7 ? "tabs t7" : "tabs");
   for (const [key, label] of tabs) {
     const b = btn(label, "", () => { tab = key; draw(); updateTimers(); }, { "aria-selected": tab === key });
     nav.append(b);
   }
   appEl.append(nav);
-
-  // Aktif sekme mobilde görünür alana kaydırılsın
-  const activeTabBtn = nav.querySelector("[aria-selected=true]");
-  if (activeTabBtn && activeTabBtn.scrollIntoView) {
-    activeTabBtn.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }
 
   if (tab !== "builder" && tab !== "my" && tab !== "admin") {
     if (data.date !== today()) {
