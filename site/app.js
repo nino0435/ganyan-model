@@ -874,8 +874,8 @@ onAuthStateChanged(auth, async (user) => {
     navSlot.hidden = true;
     navSlot.replaceChildren();
     profileBtn.hidden = true;
+    statusEl.hidden = true;
     authGate.hidden = false;
-    statusEl.textContent = "Devam etmek için giriş yapın.";
     return;
   }
   statusEl.textContent = "Üyelik doğrulanıyor…";
@@ -2883,13 +2883,18 @@ function renderAdminTab() {
 const nextRace = () => (data?.races || []).find((r) => startMs(r.post) > Date.now());
 
 function updateStatusLine() {
+  if (!currentUser) {
+    statusEl.hidden = true;
+    return;
+  }
+  statusEl.hidden = false;
   if (!data) {
-    statusEl.textContent = currentUser ? "Günün verisi yükleniyor…" : "Devam etmek için giriş yapın.";
+    statusEl.textContent = "Günün verisi yükleniyor…";
     return;
   }
   statusEl.textContent =
-    `${trDate(data.date)} · güncelleme ${(data.generated_at || "").slice(11, 16)}` +
-    (failed ? " · bağlantı sorunu, tekrar denenecek" : "");
+    `${trDate(data.date)} · Güncelleme ${(data.generated_at || "").slice(11, 16)}` +
+    (failed ? " · Bağlantı sorunu, tekrar denenecek" : "");
 }
 
 function draw() {
