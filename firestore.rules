@@ -5,15 +5,19 @@ rules_version = '2';
 // ===============================================================
 //
 // Collection: members
-// Document ID: {uid} (Firebase Auth UID)
-// Managed exclusively by Admin SDK (no client writes, no listing).
-// Contains PII (email, name) — strictly owner-get only.
-// Fields:
-//   - email: string (required, PII) - member email address
-//   - name: string (required, PII) - member display name
+// Document ID: {uid} (Firebase Auth UID, 1..128 chars)
+// Managed by Admin SDK and active admins (members/{uid} with active == true
+// and role == 'admin'). Contains PII (email, name):
+//   - get: document owner OR active admin
+//   - list: active admin only
+//   - create/update: active admin only, strictly for other UIDs (uid != self)
+//   - delete: denied to all clients (Admin SDK only)
+// Fields (exact 5 fields required, no extraneous fields allowed):
+//   - email: string (required, 3..120 chars, valid email format, immutable, PII)
+//   - name: string (required, 1..80 chars, PII) - member display name
 //   - active: bool (required) - allowlist gate; must be true for app access
-//   - role: string (required) - member role (admin-managed)
-//   - createdAt: timestamp (required) - account provisioning timestamp
+//   - role: string (required, enum: member|admin) - member role
+//   - createdAt: timestamp (required, == request.time on create, immutable)
 //
 // Collection: feeds
 // Document ID: 'latest' (only 'latest' is readable by active members)
@@ -78,6 +82,16 @@ service cloud.firestore {
         get(/databases/$(database)/documents/members/$(request.auth.uid)).data.get('active', false) == true;
     }
 
+    // Check if the signed-in user is an active admin in members/{uid}.
+    // Authority is derived exclusively from existing Firestore membership state,
+    // never from client-supplied request.resource.data.
+    function isActiveAdmin() {
+      return isAuthenticated() &&
+        exists(/databases/$(database)/documents/members/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/members/$(request.auth.uid)).data.get('active', false) == true &&
+        get(/databases/$(database)/documents/members/$(request.auth.uid)).data.get('role', '') == 'admin';
+    }
+
     // Verify UID field in payload matches the authenticated user on create
     function uidUnchanged() {
       return 'uid' in request.resource.data &&
@@ -119,6 +133,19 @@ service cloud.firestore {
       return couponId is string &&
         couponId.size() >= 1 &&
         couponId.size() <= 128;
+    }
+
+    // Validate member document ID (Firebase Auth UID) length
+    function isValidMemberId(uid) {
+      return uid is string &&
+        uid.size() >= 1 &&
+        uid.size() <= 128;
+    }
+
+    // Validate member email length and basic format (supports custom TLDs e.g. .aile)
+    function isValidMemberEmail(email) {
+      return isValidString(email, 3, 120) &&
+        email.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$');
     }
 
     // Validate a single race_ids list element (short-circuits when out of bounds)
@@ -171,6 +198,31 @@ service cloud.firestore {
     // Domain Validators
     // ===============================================================
 
+    // Shared field-level validator for members/{uid} (called on both create and update)
+    function isValidMemberFields(data) {
+      let allowedFields = ['email', 'name', 'active', 'role', 'createdAt'];
+
+      return hasOnlyAllowedFields(data, allowedFields) &&
+        hasRequiredFields(data, allowedFields) &&
+        isValidMemberEmail(data.email) &&
+        isValidString(data.name, 1, 80) &&
+        data.active is bool &&
+        data.role is string &&
+        data.role in ['member', 'admin'] &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidMemberCreate(data) {
+      return isValidMemberFields(data) &&
+        data.createdAt == request.time;
+    }
+
+    function isValidMemberUpdate(data, existing) {
+      return isValidMemberFields(data) &&
+        data.email == existing.email &&
+        data.createdAt == existing.createdAt;
+    }
+
     function isValidCoupon(data, expectedUid) {
       let allowedFields = [
         'uid', 'date', 'kind', 'title', 'note', 'city', 'bet_name',
@@ -222,12 +274,22 @@ service cloud.firestore {
     // Collection Rules
     // ===============================================================
 
-    // Admin-SDK-managed active-member allowlist (contains PII: email, name).
-    // Signed-in users may only get their own membership document by exact UID.
+    // Active-member allowlist (contains PII: email, name).
+    // Signed-in users may only get their own membership doc by exact UID;
+    // active admins may list, get, create, and update OTHER members' docs
+    // (uid != request.auth.uid prevents self-lockout and self-modification).
+    // Hard deletion remains Admin-SDK-only.
     match /members/{uid} {
-      allow get: if isOwner(uid);
-      allow list: if false;
-      allow create, update, delete: if false;
+      allow get: if isOwner(uid) || isActiveAdmin();
+      allow list: if isActiveAdmin();
+      allow create: if isActiveAdmin() &&
+        uid != request.auth.uid &&
+        isValidMemberId(uid) &&
+        isValidMemberCreate(request.resource.data);
+      allow update: if isActiveAdmin() &&
+        uid != request.auth.uid &&
+        isValidMemberUpdate(request.resource.data, resource.data);
+      allow delete: if false;
     }
 
     // Admin-SDK-published latest feed. Active members may only get 'latest'.

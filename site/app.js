@@ -1,5 +1,6 @@
-import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+import { deleteApp, initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
 import {
+  createUserWithEmailAndPassword,
   getAuth,
   onAuthStateChanged,
   signInWithEmailAndPassword,
@@ -17,6 +18,8 @@ import {
   orderBy,
   query,
   serverTimestamp,
+  setDoc,
+  updateDoc,
 } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 
 import {
@@ -53,14 +56,27 @@ let lastFetch = 0;
 let drawnKey = "";
 let failed = false;
 let unsubCoupons = null;
+let unsubMembers = null;
 let refreshTimer = null;
 let tickTimer = null;
 let savedCoupons = [];
+let membersList = [];
 let dayResults = {};
 let savedDateFilter = "all";
 let toastMsg = "";
 let toastTimer = null;
 let pendingDeleteId = null;
+
+const adminFormState = {
+  email: "",
+  password: "",
+  name: "",
+  role: "member",
+  showPass: false,
+  busy: false,
+  error: "",
+  togglingUid: null,
+};
 
 const openRaces = new Set();
 
@@ -157,7 +173,7 @@ function showToast(msg) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => {
     toastMsg = "";
-    if (tab === "builder" || tab === "my") draw();
+    if (tab === "builder" || tab === "my" || tab === "admin") draw();
   }, 3500);
   draw();
 }
@@ -362,18 +378,34 @@ function subscribeUserCoupons(uid) {
   );
 }
 
+function subscribeMembers() {
+  if (unsubMembers) unsubMembers();
+  const q = query(collection(db, "members"), orderBy("createdAt", "desc"), limit(200));
+  unsubMembers = onSnapshot(
+    q,
+    (snap) => {
+      membersList = snap.docs.map((d) => ({ uid: d.id, ...d.data() }));
+      if (tab === "admin") draw();
+    },
+    () => {}
+  );
+}
+
 function stopSession() {
   if (unsubCoupons) { unsubCoupons(); unsubCoupons = null; }
+  if (unsubMembers) { unsubMembers(); unsubMembers = null; }
   clearInterval(refreshTimer); refreshTimer = null;
   clearInterval(tickTimer); tickTimer = null;
   currentUser = null;
   currentMember = null;
   data = null;
   savedCoupons = [];
+  membersList = [];
   dayResults = {};
   drawnKey = "";
   builder.poolId = "";
   builder.drafts = [];
+  if (tab === "admin") tab = "races";
 }
 
 onAuthStateChanged(auth, async (user) => {
@@ -399,6 +431,7 @@ onAuthStateChanged(auth, async (user) => {
     appEl.hidden = false;
     logoutBtn.hidden = false;
     subscribeUserCoupons(user.uid);
+    if (currentMember.role === "admin") subscribeMembers();
     await loadFeed();
     refreshTimer = setInterval(loadFeed, REFRESH_MS);
     tickTimer = setInterval(() => tick(false), 1000);
@@ -1139,6 +1172,203 @@ function renderMyCouponsTab() {
   return parts;
 }
 
+// ---------------------------------------------------------------- Üyeler (yalnız admin)
+async function handleAddMember(e) {
+  e.preventDefault();
+  adminFormState.error = "";
+  const email = adminFormState.email.trim().toLowerCase();
+  const password = adminFormState.password;
+  const name = (adminFormState.name.trim() || email.split("@")[0]).slice(0, 80);
+  const role = adminFormState.role === "admin" ? "admin" : "member";
+
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    adminFormState.error = "Geçerli bir e-posta adresi girin.";
+    draw();
+    return;
+  }
+  if (!password || password.length < 6) {
+    adminFormState.error = "Şifre en az 6 karakter olmalı.";
+    draw();
+    return;
+  }
+
+  adminFormState.busy = true;
+  draw();
+  let helperApp = null;
+  try {
+    // İkincil Firebase App ile kullanıcı açılır; yöneticinin mevcut oturumu kapanmaz.
+    helperApp = initializeApp(firebaseConfig, `admin-helper-${Date.now()}`);
+    const helperAuth = getAuth(helperApp);
+    const cred = await createUserWithEmailAndPassword(helperAuth, email, password);
+    const newUid = cred.user.uid;
+    await signOut(helperAuth);
+
+    await setDoc(doc(db, "members", newUid), {
+      email,
+      name,
+      active: true,
+      role,
+      createdAt: serverTimestamp(),
+    });
+    adminFormState.email = "";
+    adminFormState.password = "";
+    adminFormState.name = "";
+    adminFormState.role = "member";
+    adminFormState.showPass = false;
+    showToast(`Üye eklendi ✓ (${email})`);
+  } catch (err) {
+    const code = err?.code || "";
+    if (code === "auth/email-already-in-use") {
+      adminFormState.error = "Bu e-posta zaten kayıtlı. Aşağıdaki listeden Aktif/Pasif yapabilirsiniz.";
+    } else if (code === "auth/weak-password") {
+      adminFormState.error = "Şifre çok zayıf (en az 6 karakter olmalı).";
+    } else if (code === "auth/invalid-email") {
+      adminFormState.error = "Geçersiz e-posta biçimi.";
+    } else {
+      adminFormState.error = "Üye eklenemedi. Yetkinizi ve bağlantınızı kontrol edin.";
+    }
+  } finally {
+    if (helperApp) {
+      try { await deleteApp(helperApp); } catch {}
+    }
+    adminFormState.busy = false;
+    draw();
+  }
+}
+
+async function toggleMemberActive(member) {
+  if (!currentUser || member.uid === currentUser.uid) return;
+  adminFormState.togglingUid = member.uid;
+  draw();
+  try {
+    await updateDoc(doc(db, "members", member.uid), { active: !member.active });
+    showToast(`${member.email} ${member.active ? "pasif yapıldı" : "etkinleştirildi"} ✓`);
+  } catch {
+    showToast("Üye durumu güncellenemedi.");
+  } finally {
+    adminFormState.togglingUid = null;
+    draw();
+  }
+}
+
+function renderAdminTab() {
+  const parts = [];
+  if (toastMsg) parts.push(el("div", "toast", toastMsg));
+
+  const emailIn = el("input", "input");
+  emailIn.type = "email";
+  emailIn.id = "adm-email";
+  emailIn.name = "new_email";
+  emailIn.autocomplete = "off";
+  emailIn.spellcheck = false;
+  emailIn.setAttribute("autocorrect", "off");
+  emailIn.setAttribute("autocapitalize", "none");
+  emailIn.setAttribute("enterkeyhint", "next");
+  emailIn.required = true;
+  emailIn.placeholder = "ornek@kina.aile";
+  emailIn.value = adminFormState.email;
+  emailIn.addEventListener("input", () => { adminFormState.email = emailIn.value; adminFormState.error = ""; });
+
+  const passIn = el("input", "input");
+  passIn.type = adminFormState.showPass ? "text" : "password";
+  passIn.id = "adm-pass";
+  passIn.name = "new_password";
+  passIn.autocomplete = "new-password";
+  passIn.minLength = 6;
+  passIn.setAttribute("enterkeyhint", "next");
+  passIn.required = true;
+  passIn.placeholder = "En az 6 karakter";
+  passIn.value = adminFormState.password;
+  passIn.addEventListener("input", () => { adminFormState.password = passIn.value; adminFormState.error = ""; });
+
+  const nameIn = el("input", "input");
+  nameIn.type = "text";
+  nameIn.id = "adm-name";
+  nameIn.name = "new_name";
+  nameIn.maxLength = 80;
+  nameIn.setAttribute("enterkeyhint", "done");
+  nameIn.placeholder = "İsteğe bağlı görünen ad";
+  nameIn.value = adminFormState.name;
+  nameIn.addEventListener("input", () => { adminFormState.name = nameIn.value; });
+
+  const mkLabel = (forId, txt) => { const l = el("label", "", txt); l.htmlFor = forId; return l; };
+
+  const form = el(
+    "form",
+    "",
+    el("div", "field", mkLabel("adm-email", "E-posta"), emailIn),
+    el("div", "field",
+      mkLabel("adm-pass", "Şifre"),
+      el("div", "pass-wrap",
+        passIn,
+        btn(adminFormState.showPass ? "Gizle" : "Göster", "btn", () => {
+          adminFormState.showPass = !adminFormState.showPass;
+          draw();
+        }, { "aria-pressed": adminFormState.showPass })
+      )
+    ),
+    el("div", "field", mkLabel("adm-name", "Ad (isteğe bağlı)"), nameIn),
+    el("div", "field",
+      el("label", "", "Yetki"),
+      el("div", "pill-row",
+        btn("Üye", "pill", () => { adminFormState.role = "member"; draw(); }, { "aria-pressed": adminFormState.role === "member" }),
+        btn("Yönetici", "pill", () => { adminFormState.role = "admin"; draw(); }, { "aria-pressed": adminFormState.role === "admin" })
+      )
+    ),
+    btn(adminFormState.busy ? "Ekleniyor…" : "Üye Ekle", "btn primary", null, {
+      type: "submit",
+      disabled: adminFormState.busy,
+      style: "width:100%",
+    }),
+    el("div", "form-error", adminFormState.error)
+  );
+  form.noValidate = true;
+  form.method = "post";
+  form.addEventListener("submit", handleAddMember);
+  const errEl = form.querySelector(".form-error");
+  errEl.setAttribute("role", "status");
+  errEl.setAttribute("aria-live", "polite");
+
+  parts.push(
+    el("div", "card coupon",
+      el("h2", "", "Yeni Üye Ekle"),
+      el("p", "soft", "Eklenen kişi belirlediğiniz e-posta ve şifreyle hemen giriş yapabilir."),
+      form
+    )
+  );
+
+  const listCard = el("div", "card coupon", el("h2", "", `Kayıtlı Üyeler (${membersList.length})`));
+  if (!membersList.length) {
+    listCard.append(el("div", "soft", "Henüz üye listesi yüklenmedi."));
+  } else {
+    for (const m of membersList) {
+      const isSelf = currentUser && m.uid === currentUser.uid;
+      listCard.append(
+        el("div", "bet",
+          el("div", "top",
+            el("div", "",
+              el("b", "", m.name || m.email),
+              " ",
+              el("span", "badge", m.role === "admin" ? "Yönetici" : "Üye"),
+              " ",
+              el("span", m.active ? "res win" : "res lose", m.active ? "Aktif" : "Pasif")
+            ),
+            isSelf ? el("span", "soft", "Siz") : btn(
+              adminFormState.togglingUid === m.uid ? "…" : (m.active ? "Pasif Yap" : "Etkinleştir"),
+              m.active ? "btn sm danger" : "btn sm",
+              () => toggleMemberActive(m),
+              { disabled: adminFormState.togglingUid !== null }
+            )
+          ),
+          el("div", "who", m.email)
+        )
+      );
+    }
+  }
+  parts.push(listCard);
+  return parts;
+}
+
 // ---------------------------------------------------------------- ana çizim & zamanlayıcı
 const nextRace = () => (data?.races || []).find((r) => startMs(r.post) > Date.now());
 
@@ -1161,7 +1391,7 @@ function draw() {
     return;
   }
 
-  if (tab !== "builder" && tab !== "my") {
+  if (tab !== "builder" && tab !== "my" && tab !== "admin") {
     if (data.date !== today()) {
       appEl.append(el("div", "banner", `Bugünün kuponları henüz hazır değil (genellikle 10:40 civarında gelir). Aşağıda ${trDate(data.date)} günü ve sonuçları var.`));
     } else {
@@ -1191,6 +1421,9 @@ function draw() {
     ["my", savedCoupons.length ? `Kuponlarım (${savedCoupons.length})` : "Kuponlarım"],
     ["karne", "Karne"],
   ];
+  if (currentMember?.role === "admin") {
+    tabs.push(["admin", "Üyeler"]);
+  }
   for (const [key, label] of tabs) {
     const b = btn(label, "", () => { tab = key; draw(); updateTimers(); }, { "aria-selected": tab === key });
     nav.append(b);
@@ -1203,6 +1436,7 @@ function draw() {
   else if (tab === "multi") list = (data.multi || []).map((c) => couponCard(c, `${c.name} (${c.combos} komb.)`));
   else if (tab === "builder") list = renderBuilderTab();
   else if (tab === "my") list = renderMyCouponsTab();
+  else if (tab === "admin" && currentMember?.role === "admin") list = renderAdminTab();
   else list = autoScorecard();
 
   if (tab === "altili" || tab === "multi") {
@@ -1231,7 +1465,7 @@ function tick(forceDraw = false) {
   if (!data || !currentUser) return;
   const next = data.date === today() ? nextRace() : null;
   const key = `${data.generated_at}|${today()}|${next ? next.id : ""}`;
-  if (forceDraw || (key !== drawnKey && tab !== "builder")) {
+  if (forceDraw || (key !== drawnKey && tab !== "builder" && tab !== "admin")) {
     drawnKey = key;
     draw();
   } else {

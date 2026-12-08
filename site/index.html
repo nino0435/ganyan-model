@@ -58,7 +58,7 @@ nav{
   display:grid;grid-template-columns:repeat(3,1fr);gap:6px;
   position:sticky;top:0;z-index:2;background:var(--bg);padding:10px 0 6px;margin-top:4px;
 }
-@media (min-width:580px){nav{grid-template-columns:repeat(6,1fr)}}
+@media (min-width:580px){nav{grid-template-columns:repeat(auto-fit,minmax(84px,1fr))}}
 nav button{
   min-height:44px;padding:8px 4px;border:1px solid var(--line);border-radius:10px;
   background:var(--card);color:var(--ink);font-size:.88rem;cursor:pointer;
