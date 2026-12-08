@@ -53,7 +53,8 @@ export function scoreLegRunners(runners, strategy = "model", avoidFirstSet = nul
 /**
  * Tek kupon için bütçe altında en yüksek log-kazanma/maliyet oranıyla at seçimi.
  * legsRunners: Array<Array<{ n, name, p, agf, out }>>
- * opts: { budgetTl, unitTl, strategy, minPerLeg, avoidSets }
+ * opts: { budgetTl, unitTl, strategy, minPerLeg, avoidSets, lockedLegs }
+ * lockedLegs: Array<null | { horses: number[] }> (Banko veya Hepsi kilitli ayaklar sabit kalır, bütçe kalan ayaklara dağılır)
  */
 export function allocateCoupon(legsRunners, {
   budgetTl = 200,
@@ -61,6 +62,7 @@ export function allocateCoupon(legsRunners, {
   strategy = "model",
   minPerLeg = null,
   avoidSets = null,
+  lockedLegs = null,
 } = {}) {
   const nLegs = legsRunners.length;
   if (!nLegs || budgetTl < unitTl - 1e-9) {
@@ -78,16 +80,34 @@ export function allocateCoupon(legsRunners, {
     return { selected: [], k: [], combos: 0, cost: 0, hitProb: 0, fallbackAgf: anyFallback };
   }
 
+  // Kilitli ayakları (Banko / Hepsi / özel kilit) doğrula; koşmayan atları temizle
+  const fixedSel = scoredLegs.map((leg, j) => {
+    const lk = lockedLegs && lockedLegs[j];
+    if (!lk || !Array.isArray(lk.horses) || !lk.horses.length) return null;
+    const validSet = new Set(leg.map((it) => it.n));
+    const cleaned = [...new Set(lk.horses.map(Number).filter((n) => validSet.has(n)))].sort((a, b) => a - b);
+    return cleaned.length ? cleaned : null;
+  });
+
   const k = scoredLegs.map((leg, j) => {
+    if (fixedSel[j]) return fixedSel[j].length;
     const want = minPerLeg && minPerLeg[j] ? minPerLeg[j] : 1;
     return Math.min(Math.max(1, want), leg.length);
   });
-  // Eğer başlangıç k çarpımı bütçeyi aşıyorsa 1'e çek
+  // Başlangıç k çarpımı bütçeyi aşıyorsa yalnız KİLİTSİZ ayakları 1'e çek
   if (unitTl * prod(k) > budgetTl + 1e-9) {
-    for (let j = 0; j < nLegs; j++) k[j] = 1;
+    for (let j = 0; j < nLegs; j++) {
+      if (!fixedSel[j]) k[j] = 1;
+    }
   }
 
-  const S = scoredLegs.map((leg, j) => leg.slice(0, k[j]).reduce((acc, it) => acc + it.score, 0));
+  const S = scoredLegs.map((leg, j) => {
+    if (fixedSel[j]) {
+      const fSet = new Set(fixedSel[j]);
+      return leg.filter((it) => fSet.has(it.n)).reduce((acc, it) => acc + it.score, 0);
+    }
+    return leg.slice(0, k[j]).reduce((acc, it) => acc + it.score, 0);
+  });
 
   while (true) {
     const curCombos = prod(k);
@@ -95,6 +115,7 @@ export function allocateCoupon(legsRunners, {
     let bestRatio = -1;
 
     for (let j = 0; j < nLegs; j++) {
+      if (fixedSel[j]) continue; // kilitli ayaklar değiştirilmez
       const kj = k[j];
       if (kj >= scoredLegs[j].length) continue;
       const newCombos = (curCombos / kj) * (kj + 1);
@@ -115,13 +136,14 @@ export function allocateCoupon(legsRunners, {
     k[bestJ] += 1;
   }
 
-  const selected = scoredLegs.map((leg, j) => leg.slice(0, k[j]).map((it) => it.n));
+  const selected = scoredLegs.map((leg, j) => (fixedSel[j] ? fixedSel[j].slice() : leg.slice(0, k[j]).map((it) => it.n)));
   const combos = prod(k);
   const cost = Math.round(unitTl * combos * 100) / 100;
   // Gerçek model olasılıklarıyla beklenen tutturma ihtimali
   let hitProb = 1.0;
   for (let j = 0; j < nLegs; j++) {
-    const legP = scoredLegs[j].slice(0, k[j]).reduce((acc, it) => acc + it.p, 0);
+    const sSet = new Set(selected[j]);
+    const legP = scoredLegs[j].filter((it) => sSet.has(it.n)).reduce((acc, it) => acc + it.p, 0);
     hitProb *= Math.min(Math.max(legP, 0), 1);
   }
   return { selected, k, combos, cost, hitProb, fallbackAgf: anyFallback };
@@ -170,22 +192,23 @@ export function generateCouponPlan(legsRunners, {
   budgetTl = 200,
   unitTl = 1.25,
   strategy = "model",
+  lockedLegs = null,
 } = {}) {
   if (mode === "tiers") {
     return [200, 300, 500].map((b) => {
-      const c = allocateCoupon(legsRunners, { budgetTl: b, unitTl, strategy });
+      const c = allocateCoupon(legsRunners, { budgetTl: b, unitTl, strategy, lockedLegs });
       return { ...c, targetBudget: b, strategy, label: `${b} TL (${strategyLabel(strategy)})` };
     });
   }
   if (mode === "multi2") {
     const b1 = Math.max(unitTl, Math.round(budgetTl * 0.6));
     const b2 = Math.max(unitTl, Math.round(budgetTl - b1));
-    const c1 = allocateCoupon(legsRunners, { budgetTl: b1, unitTl, strategy: "model" });
-    // 2. kupon: 1. kuponda tek kalan ayakları sigortalar + sürpriz ağırlıkla ayrışır
-    const avoid = c1.selected.map((s) => (s.length === 1 ? new Set(s) : new Set()));
-    const min2 = c1.selected.map((s) => (s.length === 1 ? 2 : 1));
+    const c1 = allocateCoupon(legsRunners, { budgetTl: b1, unitTl, strategy: "model", lockedLegs });
+    // 2. kupon: 1. kuponda tek kalan (kilitli olmayan) ayakları sigortalar + sürpriz ağırlıkla ayrışır
+    const avoid = c1.selected.map((s, j) => ((lockedLegs && lockedLegs[j]) || s.length !== 1 ? new Set() : new Set(s)));
+    const min2 = c1.selected.map((s, j) => ((lockedLegs && lockedLegs[j]) || s.length !== 1 ? 1 : 2));
     const c2 = allocateCoupon(legsRunners, {
-      budgetTl: b2, unitTl, strategy: "sigorta", minPerLeg: min2, avoidSets: avoid,
+      budgetTl: b2, unitTl, strategy: "sigorta", minPerLeg: min2, avoidSets: avoid, lockedLegs,
     });
     return [
       { ...c1, targetBudget: b1, strategy: "model", label: `Ana Kupon (${b1} TL)` },
@@ -196,20 +219,20 @@ export function generateCouponPlan(legsRunners, {
     const b1 = Math.max(unitTl, Math.round(budgetTl * 0.45));
     const b2 = Math.max(unitTl, Math.round(budgetTl * 0.30));
     const b3 = Math.max(unitTl, Math.round(budgetTl - b1 - b2));
-    const c1 = allocateCoupon(legsRunners, { budgetTl: b1, unitTl, strategy: "model" });
-    const avoid = c1.selected.map((s) => (s.length === 1 ? new Set(s) : new Set()));
-    const min2 = c1.selected.map((s) => (s.length === 1 ? 2 : 1));
+    const c1 = allocateCoupon(legsRunners, { budgetTl: b1, unitTl, strategy: "model", lockedLegs });
+    const avoid = c1.selected.map((s, j) => ((lockedLegs && lockedLegs[j]) || s.length !== 1 ? new Set() : new Set(s)));
+    const min2 = c1.selected.map((s, j) => ((lockedLegs && lockedLegs[j]) || s.length !== 1 ? 1 : 2));
     const c2 = allocateCoupon(legsRunners, {
-      budgetTl: b2, unitTl, strategy: "sigorta", minPerLeg: min2, avoidSets: avoid,
+      budgetTl: b2, unitTl, strategy: "sigorta", minPerLeg: min2, avoidSets: avoid, lockedLegs,
     });
-    const c3 = allocateCoupon(legsRunners, { budgetTl: b3, unitTl, strategy: "surpriz" });
+    const c3 = allocateCoupon(legsRunners, { budgetTl: b3, unitTl, strategy: "surpriz", lockedLegs });
     return [
       { ...c1, targetBudget: b1, strategy: "model", label: `Ana Kupon (${b1} TL)` },
       { ...c2, targetBudget: b2, strategy: "sigorta", label: `Sigorta Kuponu (${b2} TL)` },
       { ...c3, targetBudget: b3, strategy: "surpriz", label: `Sürpriz / Değer (${b3} TL)` },
     ];
   }
-  const c = allocateCoupon(legsRunners, { budgetTl, unitTl, strategy });
+  const c = allocateCoupon(legsRunners, { budgetTl, unitTl, strategy, lockedLegs });
   return [{ ...c, targetBudget: budgetTl, strategy, label: `${Math.round(budgetTl)} TL (${strategyLabel(strategy)})` }];
 }
 
@@ -255,8 +278,44 @@ export function evaluateSavedCoupon(coupon, dayRes) {
     return (leg.horses || []).some((h) => winners.has(h));
   });
 
-  // Tekil bahisler (GANYAN, PLASE, İKİLİ, SIRALI İKİLİ, ÜÇLÜ BAHİS)
+  // Tekil bahisler (GANYAN, PLASE, İKİLİ, SIRALI İKİLİ, ÜÇLÜ BAHİS, SIRALI ÜÇLÜ, ÇİFTE)
   if (coupon.kind === "single") {
+    const betName = coupon.bet_name;
+    const stake = Number(coupon.cost_tl || 0);
+
+    // ÇİFTE: art arda iki koşu (legs[0], legs[1]), ödeme 2. koşunun bets tablosunda "* ÇİFTE" satırında
+    if (betName === "ÇİFTE" && rids.length >= 2 && legs.length >= 2) {
+      const r1 = dayRes.races[rids[0]];
+      const r2 = dayRes.races[rids[1]];
+      if (!r1 || !r2) return { hits, status: "pending", payout: null, net: null, late };
+      if (r1.status === "cancelled" || r2.status === "cancelled") {
+        return { hits, status: "void", payout: null, net: null, late };
+      }
+      if (r1.status !== "result" || !r1.finish?.length || r2.status !== "result" || !r2.finish?.length) {
+        return { hits, status: "pending", payout: null, net: null, late };
+      }
+      const sel1 = (legs[0]?.horses || []).map(Number);
+      const sel2 = (legs[1]?.horses || []).map(Number);
+      const r2Bets = (dayRes.bets || {})[rids[1]] || {};
+      const cifteRows = Object.entries(r2Bets)
+        .filter(([k]) => k.endsWith("ÇİFTE"))
+        .flatMap(([, rows]) => rows || []);
+      if (!cifteRows.length) {
+        return { hits, status: "void", payout: null, net: null, late };
+      }
+      let gotUnit = 0;
+      for (const [cStr, pay] of cifteRows) {
+        const sets = parseComboSets(cStr);
+        if (sets.length === 2 && sel1.some((h) => sets[0].has(h)) && sel2.some((h) => sets[1].has(h))) {
+          gotUnit += pay;
+        }
+      }
+      const combosCount = Math.max(1, sel1.length * sel2.length);
+      const hit = gotUnit > 0;
+      const payout = hit ? round2((stake / combosCount) * gotUnit) : 0;
+      return { hits, status: hit ? "win" : "lose", payout, net: round2(payout - stake), late };
+    }
+
     const rid = rids[0];
     const r = dayRes.races[rid];
     if (!r) return { hits: [null], status: "pending", payout: null, net: null, late };
@@ -265,8 +324,6 @@ export function evaluateSavedCoupon(coupon, dayRes) {
       return { hits: [null], status: "pending", payout: null, net: null, late };
     }
     const sel = (legs[0]?.horses || []).map(Number);
-    const betName = coupon.bet_name;
-    const stake = Number(coupon.cost_tl || 0);
     if (betName === "GANYAN") {
       const scr = new Set(r.scratched || []);
       if (sel.length === 1 && scr.has(sel[0])) {
@@ -279,7 +336,8 @@ export function evaluateSavedCoupon(coupon, dayRes) {
       const payout = hit ? round2(perHorse * odds) : 0;
       return { hits: [hit], status: hit ? "win" : "lose", payout, net: round2(payout - stake), late };
     }
-    const rows = ((dayRes.bets || {})[rid] || {})[betName] || [];
+    const lookupKey = betName === "SIRALI ÜÇLÜ" ? "ÜÇLÜ BAHİS" : betName;
+    const rows = ((dayRes.bets || {})[rid] || {})[lookupKey] || [];
     if (!rows.length) {
       return { hits: [null], status: "void", payout: null, net: null, late };
     }
@@ -307,6 +365,15 @@ export function evaluateSavedCoupon(coupon, dayRes) {
         const sets = parseComboSets(cStr);
         if (sets.length === 2 && sets[0].has(sel[0]) && sets[1].has(sel[1])) gotUnit += pay;
       }
+    } else if (betName === "SIRALI ÜÇLÜ" && sel.length >= 3) {
+      combosCount = 1;
+      unitDiv = 2.0;
+      for (const [cStr, pay] of rows) {
+        const sets = parseComboSets(cStr);
+        if (sets.length === 3 && sets[0].has(sel[0]) && sets[1].has(sel[1]) && sets[2].has(sel[2])) {
+          gotUnit += pay;
+        }
+      }
     } else if (betName === "ÜÇLÜ BAHİS" && sel.length >= 3) {
       combosCount = 6;
       unitDiv = 2.0;
@@ -331,8 +398,6 @@ export function evaluateSavedCoupon(coupon, dayRes) {
     return { hits, status: "void", payout: null, net: null, late };
   }
 
-  // Herhangi bir ayak kaybedildiyse kupon kesin tutmadı (son ayağı beklemeden de gösterilebilir,
-  // ancak resmî kapanış son ayak bitince veya tutmayan ayak kesinleşince)
   const anyMiss = hits.some((h) => h === false);
   const allDecided = hits.length > 0 && hits.every((h) => h !== null);
 
@@ -344,7 +409,8 @@ export function evaluateSavedCoupon(coupon, dayRes) {
         const wSet = new Set(winArr);
         return (legs[i]?.horses || []).some((h) => wSet.has(h));
       });
-      const pay = win ? round2(Number(alt.payout || 0)) : 0;
+      const misli = Math.max(1, round2(Number(coupon.unit_tl || 1.25) / 1.25));
+      const pay = win ? round2(Number(alt.payout || 0) * misli) : 0;
       const stake = Number(coupon.cost_tl || 0);
       return { hits, status: win ? "win" : "lose", payout: pay, net: round2(pay - stake), late };
     }
@@ -373,8 +439,19 @@ export function evaluateSavedCoupon(coupon, dayRes) {
     }
   }
   const win = got > 0;
-  const payout = win ? round2(got) : 0;
+  const misli = Math.max(1, round2(Number(coupon.unit_tl || 1.0)));
+  const payout = win ? round2(got * misli) : 0;
   return { hits, status: win ? "win" : "lose", payout, net: round2(payout - stake), late };
+}
+
+/**
+ * Bir koşu veya çok ayaklı oyunun gişesinin kapanıp kapanmadığını (başlangıç saati geçti mi) kontrol eder.
+ */
+export function isCouponClosed(dateStr, postTime, nowMs = Date.now()) {
+  if (!dateStr || !postTime) return false;
+  const postMs = Date.parse(`${dateStr}T${postTime}:00+03:00`);
+  if (Number.isNaN(postMs)) return false;
+  return nowMs >= postMs;
 }
 
 export function isSavedLate(coupon) {
@@ -385,12 +462,16 @@ export function isSavedLate(coupon) {
 }
 
 export function buildPersonalKarne(coupons, dayResultsByDate) {
-  const total = { n: 0, hit: 0, wait: 0, stake: 0, ret: 0, net: 0 };
+  const total = { n: 0, hit: 0, wait: 0, lateCount: 0, stake: 0, ret: 0, net: 0 };
   const byDay = new Map();
   for (const c of coupons) {
     const ev = evaluateSavedCoupon(c, dayResultsByDate[c.date]);
     const day = byDay.get(c.date) || { date: c.date, n: 0, hit: 0, wait: 0, stake: 0, ret: 0, net: 0 };
     byDay.set(c.date, day);
+    if (ev.late) {
+      total.lateCount += 1;
+      continue;
+    }
     if (ev.status === "void") continue;
     if (ev.status === "pending") {
       total.wait += 1;
@@ -458,7 +539,7 @@ export function computeWalletStatus(member, coupons, dayResultsByDate, nowMs = D
 
   for (const c of coupons || []) {
     const ev = evaluateSavedCoupon(c, (dayResultsByDate || {})[c.date]);
-    if (ev.status === "void") continue;
+    if (ev.status === "void" || ev.late) continue;
     const cost = Math.max(0, Number(c.cost_tl || 0));
     spentAll += cost;
     if (ev.status === "pending") pendingStake += cost;

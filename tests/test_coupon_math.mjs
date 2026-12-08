@@ -8,6 +8,7 @@ import {
   computeWalletStatus,
   evaluateSavedCoupon,
   generateCouponPlan,
+  isCouponClosed,
 } from "../site/coupon_math.js";
 
 function sampleLegs() {
@@ -118,12 +119,85 @@ test("evaluateSavedCoupon and buildPersonalKarne settle altili, multi, and singl
   assert.equal(evG3.status, "win");
   assert.equal(evG3.payout, 180.0);
 
+  // Geç kayıt (evG.late=true) kasa ve karneden dışlanır
   const karne = buildPersonalKarne([altWin, ganyanLose, g3Win], { "2026-12-07": dayRes });
-  assert.equal(karne.total.n, 3);
+  assert.equal(karne.total.n, 2);
   assert.equal(karne.total.hit, 2);
-  assert.equal(karne.total.stake, 114);
+  assert.equal(karne.total.lateCount, 1);
+  assert.equal(karne.total.stake, 14);
   assert.equal(karne.total.ret, 2630.5);
-  assert.equal(karne.total.net, 2516.5);
+  assert.equal(karne.total.net, 2616.5);
+});
+
+test("allocateCoupon lockedLegs (Banko & Hepsi), misli payouts, ÇİFTE/SIRALI ÜÇLÜ, and gişe close lock", () => {
+  const legs = sampleLegs();
+  // 2. ayak Banko [3], 3. ayak Hepsi [1,2,3,4] -> kalan bütçe diğer 4 ayağa dağılır
+  const locked = [null, { horses: [3] }, { horses: [1, 2, 3, 4] }, null, null, null];
+  const c = allocateCoupon(legs, { budgetTl: 200, unitTl: 1.25, strategy: "model", lockedLegs: locked });
+  assert.deepEqual(c.selected[1], [3]);
+  assert.deepEqual(c.selected[2], [1, 2, 3, 4]);
+  assert.ok(c.cost > 0 && c.cost <= 200);
+  assert.ok(Math.abs(computeHitProb(legs, c.selected) - c.hitProb) < 1e-9);
+
+  // Gişe kapanması
+  assert.equal(isCouponClosed("2026-12-08", "14:00", Date.parse("2026-12-08T13:59:00+03:00")), false);
+  assert.equal(isCouponClosed("2026-12-08", "14:00", Date.parse("2026-12-08T14:00:00+03:00")), true);
+
+  // 2x Misli Altılı, ÇİFTE, SIRALI ÜÇLÜ ve geç kayıt kasa koruması
+  const dayRes = {
+    date: "2026-12-08",
+    races: {
+      "2026-12-08_Bursa_1": { status: "result", finish: [4, 2, 7], scratched: [], ganyan: { "4": 3.5 } },
+      "2026-12-08_Bursa_2": { status: "result", finish: [1, 5, 3], scratched: [], ganyan: { "1": 2.0 } },
+    },
+    altili: [{ city: "Bursa", which: 1, start: 1, end: 6, legs: [[4], [1], [2], [3], [6], [5]], payout: 1000.0 }],
+    bets: {
+      "2026-12-08_Bursa_1": { "ÜÇLÜ BAHİS": [["4/2/7", 40.0]] },
+      "2026-12-08_Bursa_2": { "1. ÇİFTE": [["4/1", 12.5]] },
+    },
+  };
+  const alt2x = {
+    date: "2026-12-08", kind: "altili", city: "Bursa", bet_name: "ALTILI", first_post: "14:00",
+    race_ids: [1, 2, 3, 4, 5, 6].map((n) => `2026-12-08_Bursa_${n}`),
+    legs: [4, 1, 2, 3, 6, 5].map((h, i) => ({ race_id: `2026-12-08_Bursa_${i + 1}`, no: i + 1, horses: [h] })),
+    combos: 1, unit_tl: 2.5, cost_tl: 2.5,
+    created_at_ms: Date.parse("2026-12-08T13:30:00+03:00"),
+  };
+  assert.equal(evaluateSavedCoupon(alt2x, dayRes).payout, 2000.0);
+
+  const cifte = {
+    date: "2026-12-08", kind: "single", city: "Bursa", bet_name: "ÇİFTE", first_post: "14:00",
+    race_ids: ["2026-12-08_Bursa_1", "2026-12-08_Bursa_2"],
+    legs: [
+      { race_id: "2026-12-08_Bursa_1", no: 1, horses: [4, 2] },
+      { race_id: "2026-12-08_Bursa_2", no: 2, horses: [1] },
+    ],
+    combos: 2, unit_tl: 50, cost_tl: 100,
+    created_at_ms: Date.parse("2026-12-08T13:30:00+03:00"),
+  };
+  const evCifte = evaluateSavedCoupon(cifte, dayRes);
+  assert.equal(evCifte.status, "win");
+  assert.equal(evCifte.payout, 625.0); // (100 / 2) * 12.5
+
+  const s3 = {
+    date: "2026-12-08", kind: "single", city: "Bursa", bet_name: "SIRALI ÜÇLÜ", first_post: "14:00",
+    race_ids: ["2026-12-08_Bursa_1"],
+    legs: [{ race_id: "2026-12-08_Bursa_1", no: 1, horses: [4, 2, 7] }],
+    combos: 1, unit_tl: 50, cost_tl: 50,
+    created_at_ms: Date.parse("2026-12-08T13:30:00+03:00"),
+  };
+  assert.equal(evaluateSavedCoupon(s3, dayRes).payout, 1000.0); // 50 * (40 / 2)
+
+  // Geç oynanmış tutan kupon kasayı şişiremez!
+  const lateWin = {
+    date: "2026-12-08", kind: "single", city: "Bursa", bet_name: "GANYAN", first_post: "14:00",
+    race_ids: ["2026-12-08_Bursa_1"],
+    legs: [{ race_id: "2026-12-08_Bursa_1", no: 1, horses: [4] }],
+    combos: 1, unit_tl: 100, cost_tl: 100,
+    created_at_ms: Date.parse("2026-12-08T14:15:00+03:00"),
+  };
+  const wLate = computeWalletStatus({ wallet_granted_tl: 1000, wallet_unlimited: false, limits: {} }, [lateWin], { "2026-12-08": dayRes }, Date.parse("2026-12-08T15:00:00+03:00"));
+  assert.equal(wLate.balance, 1000);
 });
 
 test("computeWalletStatus & checkCouponAffordability enforce balance and daily/weekly/monthly/yearly limits", () => {

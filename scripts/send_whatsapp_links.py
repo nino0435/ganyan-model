@@ -396,22 +396,32 @@ def page_data(main_conn, state_conn, date_str, now=None, track="B_sabah_v10", li
         (date_str,),
     ):
         finish.setdefault(rid, []).append((int(pos), int(pno)))
-    names, out_db, by_race_progs = {}, set(), {}
-    for rid, pno, name, scr in main_conn.execute(
-        "SELECT ru.race_id, ru.prog_no, ru.name, COALESCE(ru.scratched, 0) FROM runners ru JOIN races r USING(race_id) "
-        "WHERE r.date = ? AND ru.prog_no IS NOT NULL ORDER BY ru.prog_no", (date_str,),
-    ):
+    names, out_db, by_race_progs, runner_meta = {}, set(), {}, {}
+    runner_cols = {r[1] for r in main_conn.execute("PRAGMA table_info(runners)")}
+    opt_cols = [c for c in ("jockey", "weight", "gate", "hp", "son6", "kgs", "ganyan") if c in runner_cols]
+    sel_sql = "SELECT ru.race_id, ru.prog_no, ru.name, COALESCE(ru.scratched, 0)"
+    if opt_cols:
+        sel_sql += ", " + ", ".join(f"ru.{c}" for c in opt_cols)
+    sel_sql += " FROM runners ru JOIN races r USING(race_id) WHERE r.date = ? AND ru.prog_no IS NOT NULL ORDER BY ru.prog_no"
+    for row in main_conn.execute(sel_sql, (date_str,)):
+        rid, pno, name, scr = row[:4]
         p = int(pno)
         names[(rid, p)] = name
         by_race_progs.setdefault(rid, []).append(p)
         if scr:
             out_db.add((rid, p))
-    agf = {}          # en son AGF %
-    for rid, pno, pct in main_conn.execute(
-        "SELECT s.race_id, s.prog_no, s.agf_pct FROM agf_snapshots s JOIN races r USING(race_id) "
-        "WHERE r.date = ? AND s.agf_pct > 0 ORDER BY s.captured_at", (date_str,),
+        if opt_cols:
+            runner_meta[(rid, p)] = dict(zip(opt_cols, row[4:]))
+    agf, ganyan_live = {}, {}   # en son AGF % ve canlı ganyan oranı
+    for rid, pno, pct, glive in main_conn.execute(
+        "SELECT s.race_id, s.prog_no, s.agf_pct, s.ganyan_live FROM agf_snapshots s JOIN races r USING(race_id) "
+        "WHERE r.date = ? ORDER BY s.captured_at", (date_str,),
     ):
-        agf[(rid, int(pno))] = pct
+        key = (rid, int(pno))
+        if pct is not None and float(pct) > 0:
+            agf[key] = float(pct)
+        if glive is not None and float(glive) > 0:
+            ganyan_live[key] = float(glive)
     p_map = _load_model_probs([*(pred_conns or ()), state_conn], date_str, model_version=model_version)
 
     def horse(rid, pno):
@@ -426,13 +436,32 @@ def page_data(main_conn, state_conn, date_str, now=None, track="B_sabah_v10", li
             is_out = (rid, pno) in out_db or (city, no, pno) in (scratched or ())
             pv = p_map.get((rid, pno))
             av = agf.get((rid, pno))
-            out_list.append({
+            item = {
                 "n": pno,
                 "name": names.get((rid, pno)),
                 "p": None if pv is None else round(pv, 4),
                 "agf": None if av is None else round(float(av), 2),
                 "out": is_out,
-            })
+            }
+            meta = runner_meta.get((rid, pno)) or {}
+            if meta.get("jockey"):
+                item["jk"] = str(meta["jockey"]).strip()
+            if meta.get("weight") is not None:
+                item["kg"] = round(float(meta["weight"]), 1)
+            if meta.get("gate") is not None:
+                item["st"] = int(meta["gate"])
+            if meta.get("hp") is not None:
+                item["hp"] = round(float(meta["hp"]), 1)
+            if meta.get("son6"):
+                item["s6"] = str(meta["son6"]).strip()
+            if meta.get("kgs") is not None:
+                item["kgs"] = int(meta["kgs"])
+            gv = ganyan_live.get((rid, pno))
+            if gv is None and meta.get("ganyan") is not None and float(meta["ganyan"]) > 0:
+                gv = float(meta["ganyan"])
+            if gv is not None:
+                item["g"] = round(float(gv), 2)
+            out_list.append(item)
         return out_list
 
     by_id = {}

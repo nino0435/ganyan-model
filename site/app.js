@@ -30,6 +30,7 @@ import {
   computeWalletStatus,
   evaluateSavedCoupon,
   generateCouponPlan,
+  isCouponClosed,
   strategyLabel,
 } from "./coupon_math.js";
 
@@ -73,6 +74,7 @@ let savedDateFilter = "all";
 let karneView = "personas";      // "personas" | "days"
 let personaTrack = "morning";    // "morning" | "live"
 let personaSort = "net";         // "net" | "roi" | "hit" | "default"
+let bultenSort = "no";           // "no" | "model"
 const DEFAULT_USER_DOMAIN = "@ganyan.uye";
 function toAuthEmail(raw) {
   const s = String(raw || "").trim().toLowerCase();
@@ -90,6 +92,7 @@ let toastTimer = null;
 let pendingDeleteId = null;
 
 const openRaces = new Set();
+const openBultens = new Set();
 
 const adminFormState = {
   email: "",
@@ -197,17 +200,149 @@ const builder = {
   mode: "multi",          // "multi" | "single"
   poolId: "",
   budgetTl: 200,
+  baseUnitTl: 1.25,
+  misli: 1,
   unitTl: 1.25,
   strategy: "model",      // "model" | "surpriz" | "agf"
   planMode: "single",     // "single" | "multi2" | "multi3" | "tiers"
+  sortBy: "no",           // "no" | "model"
+  lockedLegs: {},         // { [legIdx]: { kind: "banko" | "hepsi", horses: number[] } }
   drafts: [],
   savingIdx: null,
   singleRaceId: "",
   singleBet: "GANYAN",
   singleStake: 50,
   singleSelected: [],
+  singleSelected2: [],
   singleNote: "",
 };
+
+function sortRunnersList(runners, by = "no") {
+  const arr = [...(runners || [])];
+  if (by === "model") {
+    return arr.sort((a, b) => (b.p ?? -1) - (a.p ?? -1) || (b.agf ?? -1) - (a.agf ?? -1) || a.n - b.n);
+  }
+  return arr.sort((a, b) => a.n - b.n);
+}
+
+function runnerMetaLine(h) {
+  const bits = [];
+  if (h.jk) bits.push(h.jk);
+  if (h.kg != null) bits.push(`${String(h.kg).replace(".", ",")} kg`);
+  if (h.st != null) bits.push(`St:${h.st}`);
+  if (h.hp != null) bits.push(`HP:${Math.round(h.hp)}`);
+  if (h.s6) bits.push(`Son 6: ${h.s6}`);
+  if (h.kgs != null) bits.push(`KGS:${h.kgs}`);
+  return bits.join(" · ");
+}
+
+function runnerTooltip(h) {
+  const parts = [`${h.n} ${h.name || ""}`.trim()];
+  if (h.p != null) parts.push(`Model %${Math.round(h.p * 100)}`);
+  if (h.agf != null) parts.push(`AGF %${Math.round(h.agf)}`);
+  if (h.g != null) parts.push(`Ganyan ${money.format(h.g)}`);
+  const meta = runnerMetaLine(h);
+  if (meta) parts.push(meta);
+  if (h.out) parts.push("KOŞMUYOR");
+  return parts.join(" · ");
+}
+
+function nextCityRace(race) {
+  if (!race || !data?.races) return null;
+  return data.races.find((x) => x.city === race.city && x.no === race.no + 1) || null;
+}
+
+function mapBetTypeForBuilder(rawType) {
+  const t = String(rawType || "").toUpperCase();
+  if (t.startsWith("ÇİFTE")) return "ÇİFTE";
+  if (t === "GANYAN" || t === "PLASE" || t === "İKİLİ" || t === "SIRALI İKİLİ" || t === "ÜÇLÜ BAHİS" || t === "SIRALI ÜÇLÜ") {
+    return t;
+  }
+  return null;
+}
+
+function transferRaceBetToBuilder(race, betGroup = null) {
+  if (!race) return;
+  builder.mode = "single";
+  builder.singleRaceId = race.id;
+  builder.singleSelected = [];
+  builder.singleSelected2 = [];
+  builder.singleNote = "";
+  if (betGroup) {
+    const mapped = mapBetTypeForBuilder(betGroup.type);
+    if (mapped) builder.singleBet = mapped;
+    const picks = (betGroup.picks || []).filter((h) => !h.out).map((h) => Number(h.n));
+    if (mapped === "ÇİFTE" && picks.length >= 2) {
+      builder.singleSelected = [picks[0]];
+      builder.singleSelected2 = [picks[1]];
+    } else if (picks.length) {
+      builder.singleSelected = picks;
+    }
+    if (betGroup.who?.length) {
+      builder.singleNote = `${betGroup.who[0]} önerisi`.slice(0, 200);
+    }
+  }
+  tab = "builder";
+  showToast(
+    betGroup
+      ? `${race.city} ${race.no}. koşu ${builder.singleBet} Kupon Yap’a aktarıldı ✓`
+      : `${race.city} ${race.no}. koşu seçildi ✓`
+  );
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+function findMatchingPool(c, isAltili) {
+  const pools = availablePools();
+  if (isAltili) {
+    return pools.find((p) => p.kind === "altili" && p.city === c.city && p.start === c.start) || null;
+  }
+  return pools.find((p) => p.kind !== "altili" && p.city === c.city && p.start === c.start && p.end === c.end && (p.name === c.name || p.bet_name === c.name))
+    || pools.find((p) => p.city === c.city && p.start === c.start && p.end === c.end)
+    || null;
+}
+
+function transferPoolCouponToBuilder(c, isAltili) {
+  const pool = findMatchingPool(c, isAltili);
+  if (!pool) {
+    showToast("Bu oyunun havuz bilgisi bulunamadı.");
+    return;
+  }
+  const legsRunners = poolLegsRunners(pool);
+  const selected = (c.legs || []).map((sel, i) => {
+    const outSet = new Set((legsRunners[i] || []).filter((h) => h.out).map((h) => h.n));
+    const clean = sel.map(Number).filter((n) => !outSet.has(n));
+    return clean.length ? clean : sel.map(Number);
+  });
+  const k = selected.map((s) => s.length);
+  const combos = k.reduce((a, b) => a * b, 1);
+  const baseUnit = pool.unit_tl || 1.25;
+  const cost = Math.round(combos * baseUnit * 100) / 100;
+  const hitProb = computeHitProb(legsRunners, selected, pool.kind === "p7");
+
+  builder.mode = "multi";
+  builder.poolId = pool.id;
+  builder.baseUnitTl = baseUnit;
+  builder.misli = 1;
+  builder.unitTl = baseUnit;
+  builder.planMode = "single";
+  builder.lockedLegs = {};
+  builder.drafts = [{
+    selected,
+    k,
+    combos,
+    cost,
+    hitProb,
+    fallbackAgf: false,
+    strategy: "manual",
+    isManual: true,
+    customLabel: `${c.persona} Kuponu`,
+    note: `${c.persona} önerisi`.slice(0, 200),
+    key: `${pool.id}_imp_${Date.now()}`,
+  }];
+  tab = "builder";
+  showToast(`${c.persona} kuponu Kupon Yap’a aktarıldı — inceleyip kaydedebilir veya düzenleyebilirsiniz.`);
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
 
 // ---------------------------------------------------------------- yardımcılar & SVG ikonlar
 function svgIcon(id, cls = "ico") {
@@ -787,26 +922,78 @@ function grouped(list) {
   return [...by.values()].sort((x, y) => y.who.length - x.who.length);
 }
 
-function bets(title, list, cls) {
+function bets(title, list, cls, race = null) {
   if (!list.length) return [];
+  const raceOpen = race && data?.date ? !isCouponClosed(data.date, race.post) : false;
   return [
     el("div", `group ${cls}`, title),
-    ...grouped(list).map((g) =>
-      el(
+    ...grouped(list).map((g) => {
+      const canPlay = Boolean(race && mapBetTypeForBuilder(g.type) && (g.picks || []).some((h) => !h.out));
+      return el(
         "div",
         "bet",
-        el("div", "top", el("span", "type", (g.type || "") + (g.who.length > 1 ? ` · ${g.who.length} kişi` : "")), mark(g.res, g.pay)),
+        el("div", "top",
+          el("span", "type", (g.type || "") + (g.who.length > 1 ? ` · ${g.who.length} kişi` : "")),
+          el("div", "bet-actions",
+            mark(g.res, g.pay),
+            canPlay && raceOpen
+              ? btn("Oyna →", "btn sm", () => transferRaceBetToBuilder(race, g))
+              : null
+          )
+        ),
         ...horseLines(g),
         el("div", "who", g.who.join(", "))
-      )
-    ),
+      );
+    }),
   ];
+}
+
+function renderRaceBulten(r) {
+  const runners = r.runners || [];
+  if (!runners.length) return null;
+  const activeCount = runners.filter((h) => !h.out).length;
+  const sorted = sortRunnersList(runners, bultenSort);
+  const rows = sorted.map((h) => {
+    const metrics = [];
+    if (h.p != null) metrics.push(el("span", "badge accent", `Model %${Math.round(h.p * 100)}`));
+    if (h.agf != null) metrics.push(el("span", "badge", `AGF %${Math.round(h.agf)}`));
+    if (h.g != null) metrics.push(el("span", "badge", `G ${money.format(h.g)}`));
+    const meta = runnerMetaLine(h);
+    return el("div", "bulten-row",
+      el("div", "bulten-top",
+        el("div", "bulten-horse",
+          badge(h),
+          el("span", h.out ? "name out" : "name", h.name || `${h.n} numara`),
+          h.out ? el("span", "badge danger", "Koşmuyor") : null
+        ),
+        metrics.length ? el("div", "bulten-metrics", ...metrics) : null
+      ),
+      meta ? el("div", "bulten-meta", meta) : null
+    );
+  });
+
+  const sortControls = el("div", "row",
+    el("span", "soft", "Sıra:"),
+    btn("At No", "mini-pill", () => { bultenSort = "no"; draw(); }, { "aria-pressed": bultenSort === "no" }),
+    btn("Model %", "mini-pill", () => { bultenSort = "model"; draw(); }, { "aria-pressed": bultenSort === "model" })
+  );
+
+  const det = el("details", "sub-details bulten-wrap",
+    el("summary", "",
+      el("span", "", `Tüm Atlar / Bülten (${activeCount} koşan)`),
+      el("span", "soft", "Jokey · Kilo · Form")
+    ),
+    el("div", "sub-body", sortControls, ...rows)
+  );
+  det.open = openBultens.has(r.id);
+  det.addEventListener("toggle", () => (det.open ? openBultens.add(r.id) : openBultens.delete(r.id)));
+  return det;
 }
 
 function raceBody(r) {
   const parts = [
-    ...bets(r.star ? "DEĞER · CANLI TAVSİYE" : "CANLI TAVSİYE", r.live, "live"),
-    ...bets("SABAH KUPONU", r.morning, ""),
+    ...bets(r.star ? "DEĞER · CANLI TAVSİYE" : "CANLI TAVSİYE", r.live, "live", r),
+    ...bets("SABAH KUPONU", r.morning, "", r),
   ];
   if ((r.result || []).length) parts.unshift(el("div", "name", `Sonuç: ${r.result.join(" - ")}`));
   else if (!r.live.length && startMs(r.post) > Date.now()) {
@@ -814,6 +1001,16 @@ function raceBody(r) {
   }
   if (!parts.length) parts.push(el("div", "soft", "Bu koşu için kayıtlı bahis yok."));
   if (r.info) parts.unshift(el("div", "soft", r.info));
+  const bulten = renderRaceBulten(r);
+  if (bulten) parts.push(bulten);
+  const closed = data?.date ? isCouponClosed(data.date, r.post) : false;
+  parts.push(
+    el("div", "race-foot",
+      closed
+        ? el("span", "soft", "Gişe kapalı")
+        : btn("Bu Koşuya Oyna →", "btn sm primary", () => transferRaceBetToBuilder(r))
+    )
+  );
   return parts;
 }
 
@@ -840,7 +1037,7 @@ function raceCard(r) {
 }
 
 // ---------------------------------------------------------------- otomatik altılı / çoklu kuponlar
-function couponCard(c, title) {
+function couponCard(c, title, isAltili = false) {
   const hits = c.hits || [];
   const grid = el("div", "legs");
   c.legs.forEach((sel, i) => {
@@ -868,13 +1065,25 @@ function couponCard(c, title) {
     : c.res === "void" ? el("div", "outcome soft", "Sayılmadı")
     : decided.length ? el("div", "outcome soft", `${ok}/${decided.length} ayak tuttu, ${c.legs.length - decided.length} ayak kaldı`)
     : null;
+  const hasPool = Boolean(findMatchingPool(c, isAltili));
+  const closed = data?.date ? isCouponClosed(data.date, c.post) : false;
+  const actions = el("div", "card-actions",
+    btn("Kopyala", "btn sm", () => {
+      const lines = c.legs.map((sel, i) => `${c.start + i}. koşu: ${sel.join("-")}`);
+      copyCouponText(`${c.persona} · ${c.city} ${title}`, lines);
+    }),
+    hasPool
+      ? btn(closed ? "Kurguda İncele" : "Kupon Yap’a Aktar →", closed ? "btn sm" : "btn sm primary", () => transferPoolCouponToBuilder(c, isAltili))
+      : null
+  );
   const d = el(
     "div",
     "card coupon",
     el("div", "top", el("b", "", c.persona), el("span", "badge", c.city)),
     el("div", "soft", `${title} · ilk ayak ${c.post || "--:--"}`),
     grid,
-    outcome
+    outcome,
+    actions
   );
   d.dataset.start = c.post || "";
   return d;
@@ -948,7 +1157,7 @@ function renderPersonasScorecard() {
         el("div", "pill-row",
           ...[
             ["net", "Net TL"],
-            ["roi", "ROI %"],
+            ["roi", "Kâr %"],
             ["hit", "İsabet %"],
             ["default", "Sıra"],
           ].map(([k, lbl]) =>
@@ -995,7 +1204,7 @@ function renderPersonasScorecard() {
             el("div", "v", s.n ? `${whole.format(s.stake)} / ${whole.format(s.ret)}` : "—")
           ),
           el("div", "persona-stat",
-            el("div", "k", "ROI"),
+            el("div", "k", "Kâr % (ROI)"),
             el("div", `v ${roiCls}`, roiTxt)
           )
         ),
@@ -1077,18 +1286,25 @@ function autoScorecard() {
 function initBuilderDefaults() {
   const pools = availablePools();
   if (pools.length) {
-    const chosen = pools.find((p) => p.id === builder.poolId) || pools[0];
+    const firstOpen = pools.find((p) => !isCouponClosed(data?.date, p.post)) || pools[0];
+    const chosen = pools.find((p) => p.id === builder.poolId) || firstOpen;
     builder.poolId = chosen.id;
-    builder.unitTl = chosen.unit_tl || 1.25;
+    builder.baseUnitTl = chosen.unit_tl || 1.25;
+    builder.misli = 1;
+    builder.unitTl = builder.baseUnitTl;
+    builder.lockedLegs = {};
     recalcDrafts();
   } else {
     builder.poolId = "";
     builder.drafts = [];
+    builder.lockedLegs = {};
   }
   const races = data?.races || [];
   if (races.length && !races.some((r) => r.id === builder.singleRaceId)) {
-    builder.singleRaceId = races[0].id;
+    const firstOpenRace = races.find((r) => !isCouponClosed(data?.date, r.post)) || races[0];
+    builder.singleRaceId = firstOpenRace.id;
     builder.singleSelected = [];
+    builder.singleSelected2 = [];
   }
 }
 
@@ -1099,6 +1315,21 @@ function currentPool() {
 function poolLegsRunners(pool) {
   const rMap = racesById();
   return pool.race_ids.map((rid) => (rMap.get(rid)?.runners || []));
+}
+
+function lockedLegsArray(nLegs) {
+  let any = false;
+  const arr = [];
+  for (let i = 0; i < nLegs; i++) {
+    const lk = builder.lockedLegs[i];
+    if (lk && Array.isArray(lk.horses) && lk.horses.length) {
+      arr.push({ horses: lk.horses });
+      any = true;
+    } else {
+      arr.push(null);
+    }
+  }
+  return any ? arr : null;
 }
 
 function recalcDrafts() {
@@ -1113,6 +1344,7 @@ function recalcDrafts() {
     budgetTl: builder.budgetTl,
     unitTl: builder.unitTl,
     strategy: builder.strategy,
+    lockedLegs: lockedLegsArray(legsRunners.length),
   });
   builder.drafts = plan.map((d, idx) => ({
     ...d,
@@ -1121,6 +1353,50 @@ function recalcDrafts() {
     isManual: false,
     key: `${pool.id}_${idx}_${Date.now()}`,
   }));
+}
+
+function toggleLegBanko(draftIdx, legIdx) {
+  const pool = currentPool();
+  if (!pool) return;
+  const curLock = builder.lockedLegs[legIdx];
+  if (curLock && curLock.kind === "banko") {
+    delete builder.lockedLegs[legIdx];
+    recalcDrafts();
+    draw();
+    return;
+  }
+  const runners = (poolLegsRunners(pool)[legIdx] || []).filter((h) => !h.out);
+  if (!runners.length) return;
+  const draft = builder.drafts[draftIdx];
+  const sel = (draft?.selected?.[legIdx] || []).filter((n) => runners.some((h) => h.n === n));
+  let pick = null;
+  if (sel.length === 1) {
+    pick = sel[0];
+  } else {
+    const poolCandidates = sel.length ? runners.filter((h) => sel.includes(h.n)) : runners;
+    const best = sortRunnersList(poolCandidates, "model")[0];
+    pick = best ? best.n : runners[0].n;
+  }
+  builder.lockedLegs[legIdx] = { kind: "banko", horses: [pick] };
+  recalcDrafts();
+  draw();
+}
+
+function toggleLegHepsi(legIdx) {
+  const pool = currentPool();
+  if (!pool) return;
+  const curLock = builder.lockedLegs[legIdx];
+  if (curLock && curLock.kind === "hepsi") {
+    delete builder.lockedLegs[legIdx];
+    recalcDrafts();
+    draw();
+    return;
+  }
+  const activeNos = (poolLegsRunners(pool)[legIdx] || []).filter((h) => !h.out).map((h) => h.n).sort((a, b) => a - b);
+  if (!activeNos.length) return;
+  builder.lockedLegs[legIdx] = { kind: "hepsi", horses: activeNos };
+  recalcDrafts();
+  draw();
 }
 
 function toggleDraftHorse(draftIdx, legIdx, horseNo) {
@@ -1134,7 +1410,13 @@ function toggleDraftHorse(draftIdx, legIdx, horseNo) {
   } else {
     cur.add(horseNo);
   }
-  draft.selected[legIdx] = [...cur].sort((a, b) => a - b);
+  const nextSel = [...cur].sort((a, b) => a - b);
+  draft.selected[legIdx] = nextSel;
+  // Kullanıcı elle değiştirdiğinde eğer o ayak banko/hepsi kilitliyse kilidi uyumlu tut veya kaldır
+  if (builder.lockedLegs[legIdx]) {
+    if (nextSel.length === 1) builder.lockedLegs[legIdx] = { kind: "banko", horses: nextSel };
+    else delete builder.lockedLegs[legIdx];
+  }
   draft.k = draft.selected.map((s) => s.length);
   draft.combos = draft.k.reduce((a, b) => a * b, 1);
   draft.cost = Math.round(draft.combos * builder.unitTl * 100) / 100;
@@ -1146,6 +1428,10 @@ function toggleDraftHorse(draftIdx, legIdx, horseNo) {
 
 async function saveDraftToFirestore(draft, pool, skipAffordCheck = false) {
   if (!currentUser || !data || !pool || !draft.selected?.length) return false;
+  if (isCouponClosed(data.date, pool.post)) {
+    showToast(`Gişe kapandı: ilk ayak (${pool.post}) başladı, bu oyuna kupon kaydedilemez.`);
+    return false;
+  }
   const cost = Math.round(Number(draft.cost) * 100) / 100;
   if (!skipAffordCheck) {
     const aff = checkCouponAffordability(myWalletStatus(), cost);
@@ -1161,7 +1447,8 @@ async function saveDraftToFirestore(draft, pool, skipAffordCheck = false) {
     horses: (draft.selected[i] || []).map(Number),
   }));
   const firstPost = /^([01]\d|2[0-3]):[0-5]\d$/.test(pool.post || "") ? pool.post : "";
-  const title = `${pool.city} ${pool.name} · ${whole.format(Math.round(cost))} TL`.slice(0, 120);
+  const misliTag = builder.misli > 1 ? ` · ${builder.misli}x Misli` : "";
+  const title = `${pool.city} ${pool.name}${misliTag} · ${whole.format(Math.round(cost))} TL`.slice(0, 120);
   const payload = {
     uid: currentUser.uid,
     date: String(data.date),
@@ -1188,25 +1475,59 @@ async function saveSingleToFirestore() {
   if (!currentUser || !data) return;
   const r = racesById().get(builder.singleRaceId);
   if (!r) return;
-  const needMin = builder.singleBet === "ÜÇLÜ BAHİS" ? 3 : (builder.singleBet === "İKİLİ" || builder.singleBet === "SIRALI İKİLİ") ? 2 : 1;
-  if (builder.singleSelected.length < needMin) {
-    showToast(`${builder.singleBet} için en az ${needMin} at seçin.`);
+  if (isCouponClosed(data.date, r.post)) {
+    showToast(`Gişe kapandı: ${r.city} ${r.no}. koşu (${r.post}) başladı, yeni bahis kaydedilemez.`);
     return;
   }
+  const bt = builder.singleBet;
   const stake = Math.max(1, Math.min(500000, Number(builder.singleStake) || 50));
   const aff = checkCouponAffordability(myWalletStatus(), stake);
   if (!aff.ok) {
     showToast(aff.reason);
     return;
   }
-  const horses = builder.singleBet === "ÜÇLÜ BAHİS"
-    ? builder.singleSelected.slice(0, 3)
-    : (builder.singleBet === "İKİLİ" || builder.singleBet === "SIRALI İKİLİ")
-      ? builder.singleSelected.slice(0, 2)
-      : builder.singleSelected.slice();
-  const combos = builder.singleBet === "ÜÇLÜ BAHİS" ? 6 : (builder.singleBet === "İKİLİ" || builder.singleBet === "SIRALI İKİLİ") ? 1 : horses.length;
+
+  let raceIds = [r.id];
+  let legs = [];
+  let combos = 1;
+  let title = "";
   const firstPost = /^([01]\d|2[0-3]):[0-5]\d$/.test(r.post || "") ? r.post : "";
-  const title = `${r.city} ${r.no}. koşu ${builder.singleBet} (${horses.join("-")}) · ${whole.format(Math.round(stake))} TL`.slice(0, 120);
+
+  if (bt === "ÇİFTE") {
+    const r2 = nextCityRace(r);
+    if (!r2) {
+      showToast("Son koşuda Çifte oynanamaz; bir önceki koşuyu seçin.");
+      return;
+    }
+    if (!builder.singleSelected.length || !builder.singleSelected2.length) {
+      showToast("ÇİFTE için hem 1. hem 2. ayaktan en az 1 at seçin.");
+      return;
+    }
+    const sel1 = [...new Set(builder.singleSelected.map(Number))];
+    const sel2 = [...new Set(builder.singleSelected2.map(Number))];
+    combos = Math.max(1, sel1.length * sel2.length);
+    raceIds = [r.id, r2.id];
+    legs = [
+      { race_id: r.id, no: Number(r.no), horses: sel1 },
+      { race_id: r2.id, no: Number(r2.no), horses: sel2 },
+    ];
+    title = `${r.city} ${r.no}-${r2.no}. koşu ÇİFTE (${sel1.join(",")}/${sel2.join(",")}) · ${whole.format(Math.round(stake))} TL`.slice(0, 120);
+  } else {
+    const needMin = (bt === "ÜÇLÜ BAHİS" || bt === "SIRALI ÜÇLÜ") ? 3 : (bt === "İKİLİ" || bt === "SIRALI İKİLİ") ? 2 : 1;
+    if (builder.singleSelected.length < needMin) {
+      showToast(`${bt} için en az ${needMin} at seçin.`);
+      return;
+    }
+    const horses = (bt === "ÜÇLÜ BAHİS" || bt === "SIRALI ÜÇLÜ")
+      ? builder.singleSelected.slice(0, 3)
+      : (bt === "İKİLİ" || bt === "SIRALI İKİLİ")
+        ? builder.singleSelected.slice(0, 2)
+        : builder.singleSelected.slice();
+    combos = bt === "ÜÇLÜ BAHİS" ? 6 : (bt === "İKİLİ" || bt === "SIRALI İKİLİ" || bt === "SIRALI ÜÇLÜ") ? 1 : horses.length;
+    legs = [{ race_id: r.id, no: Number(r.no), horses: horses.map(Number) }];
+    title = `${r.city} ${r.no}. koşu ${bt} (${horses.join("-")}) · ${whole.format(Math.round(stake))} TL`.slice(0, 120);
+  }
+
   const payload = {
     uid: currentUser.uid,
     date: String(data.date),
@@ -1214,11 +1535,11 @@ async function saveSingleToFirestore() {
     title,
     note: String(builder.singleNote || "").trim().slice(0, 200),
     city: String(r.city).slice(0, 40),
-    bet_name: builder.singleBet,
+    bet_name: bt,
     strategy: "manual",
     first_post: firstPost,
-    race_ids: [r.id],
-    legs: [{ race_id: r.id, no: Number(r.no), horses: horses.map(Number) }],
+    race_ids: raceIds,
+    legs,
     combos,
     unit_tl: Math.round((stake / combos) * 100) / 100,
     cost_tl: Math.round(stake * 100) / 100,
@@ -1230,8 +1551,9 @@ async function saveSingleToFirestore() {
   try {
     await addDoc(collection(db, "users", currentUser.uid, "coupons"), payload);
     builder.singleSelected = [];
+    builder.singleSelected2 = [];
     builder.singleNote = "";
-    showToast("Tekil kupon kaydedildi ✓", { label: "Kuponlarım’da Gör", onClick: () => { tab = "my"; draw(); } });
+    showToast("Tekil bahis kaydedildi ✓", { label: "Kuponlarım’da Gör", onClick: () => { tab = "my"; draw(); } });
   } catch {
     showToast("Kayıt sırasında hata oluştu. Tekrar deneyin.");
   } finally {
@@ -1277,12 +1599,14 @@ function renderBuilderTab() {
   }
   const pool = currentPool() || pools[0];
   const rMap = racesById();
+  const poolClosed = isCouponClosed(data.date, pool.post);
 
   const poolSelect = el("select", "input");
   poolSelect.id = "b-pool";
   poolSelect.name = "pool";
   for (const p of pools) {
-    const opt = el("option", "", `${p.city} · ${p.name} (${p.start}-${p.end}. koşu, ${p.post || "--:--"})`);
+    const pClosed = isCouponClosed(data.date, p.post);
+    const opt = el("option", "", `${p.city} · ${p.name} (${p.start}-${p.end}. koşu, ${p.post || "--:--"})${pClosed ? " · [Kapalı]" : ""}`);
     opt.value = p.id;
     opt.selected = p.id === pool.id;
     poolSelect.append(opt);
@@ -1290,7 +1614,10 @@ function renderBuilderTab() {
   poolSelect.addEventListener("change", () => {
     builder.poolId = poolSelect.value;
     const np = currentPool();
-    if (np) builder.unitTl = np.unit_tl || 1.25;
+    builder.baseUnitTl = np?.unit_tl || 1.25;
+    builder.misli = 1;
+    builder.unitTl = builder.baseUnitTl;
+    builder.lockedLegs = {};
     recalcDrafts();
     draw();
   });
@@ -1312,13 +1639,22 @@ function renderBuilderTab() {
   unitInput.id = "b-unit";
   unitInput.value = String(builder.unitTl);
   unitInput.addEventListener("change", () => {
-    builder.unitTl = Math.max(0.25, Math.min(100, parsePositiveNum(unitInput.value, builder.unitTl)));
+    builder.unitTl = Math.max(0.25, Math.min(500, parsePositiveNum(unitInput.value, builder.unitTl)));
+    builder.misli = Math.max(1, Math.round((builder.unitTl / (builder.baseUnitTl || 1.25)) * 100) / 100);
     recalcDrafts();
     draw();
   });
 
   const batchTotal = builder.drafts.reduce((acc, d) => acc + Number(d.cost || 0), 0);
   const batchAff = builder.drafts.length > 1 ? checkCouponAffordability(wallet, batchTotal) : { ok: true, reason: "" };
+
+  const lockedEntries = Object.entries(builder.lockedLegs);
+  const lockedSummary = lockedEntries.length
+    ? lockedEntries
+        .sort((a, b) => Number(a[0]) - Number(b[0]))
+        .map(([idx, lk]) => `${Number(idx) + 1}. ayak ${lk.kind === "hepsi" ? "Hepsi" : `Banko (#${lk.horses[0]})`}`)
+        .join(" · ")
+    : "";
 
   const settingsCard = el(
     "div",
@@ -1351,17 +1687,34 @@ function renderBuilderTab() {
         el("div", "field", mkLabel("b-unit", "Birim bilet (TL)"), unitInput)
       )
     ) : el("div", "field", mkLabel("b-unit", "Birim bilet (TL)"), unitInput),
+    el("div", "field",
+      el("label", "", "Misli"),
+      el("div", "pill-row",
+        ...[1, 2, 5, 10].map((m) =>
+          btn(`${m}x`, "pill", () => {
+            builder.misli = m;
+            builder.unitTl = Math.round((builder.baseUnitTl || 1.25) * m * 100) / 100;
+            recalcDrafts();
+            draw();
+          }, { "aria-pressed": builder.misli === m })
+        )
+      )
+    ),
     (builder.planMode === "single" || builder.planMode === "tiers") ? el("div", "field",
       el("label", "", "Otomatik strateji"),
       el("div", "pill-row",
         ...[
           ["model", "Model V10"],
           ["surpriz", "Sürpriz / Değer"],
-          ["agf", "AGF"],
+          ["agf", "AGF (Halk)"],
         ].map(([k, lbl]) =>
           btn(lbl, "pill", () => { builder.strategy = k; recalcDrafts(); draw(); }, { "aria-pressed": builder.strategy === k })
         )
       )
+    ) : null,
+    lockedSummary ? el("div", "summary-bar",
+      el("span", "", `Kilitli: ${lockedSummary}`),
+      btn("Kilitleri Aç", "mini-pill", () => { builder.lockedLegs = {}; recalcDrafts(); draw(); })
     ) : null,
     el("div", "row",
       btn("Yeniden Hesapla", "btn", () => { recalcDrafts(); draw(); }),
@@ -1369,6 +1722,10 @@ function renderBuilderTab() {
         builder.savingIdx === "all" ? "Kaydediliyor…" : `Tümünü Kaydet (${builder.drafts.length})`,
         "btn primary",
         async () => {
+          if (isCouponClosed(data.date, pool.post)) {
+            showToast(`Gişe kapandı: ilk ayak (${pool.post}) başladı.`);
+            return;
+          }
           const check = checkCouponAffordability(myWalletStatus(), batchTotal);
           if (!check.ok) { showToast(check.reason); return; }
           builder.savingIdx = "all";
@@ -1383,10 +1740,11 @@ function renderBuilderTab() {
             draw();
           }
         },
-        { disabled: builder.savingIdx !== null || !batchAff.ok }
+        { disabled: builder.savingIdx !== null || !batchAff.ok || poolClosed }
       ) : null
     ),
-    !batchAff.ok ? el("div", "limit-alert", `Toplu kayıt (${money.format(batchTotal)} TL): ${batchAff.reason}`) : null
+    poolClosed ? el("div", "limit-alert", `Gişe kapandı: ilk ayak (${pool.post || "--:--"}) başladı, bu havuza yeni kupon kaydedilemez. Kurgu yapıp kopyalayabilirsiniz.`) : null,
+    !poolClosed && !batchAff.ok ? el("div", "limit-alert", `Toplu kayıt (${money.format(batchTotal)} TL): ${batchAff.reason}`) : null
   );
 
   const rightCol = el("div", "stack");
@@ -1408,7 +1766,8 @@ function renderBuilderTab() {
       const r = rMap.get(rid);
       const runners = r?.runners || [];
       const selSet = new Set(draft.selected[legIdx] || []);
-      const sortedRunners = [...runners].sort((a, b) => (b.p ?? b.agf ?? 0) - (a.p ?? a.agf ?? 0) || a.n - b.n);
+      const lk = builder.lockedLegs[legIdx];
+      const sortedRunners = sortRunnersList(runners, builder.sortBy);
       const pills = sortedRunners.map((h) => {
         const active = selSet.has(h.n);
         const pct = h.p != null ? `M%${Math.round(h.p * 100)}` : (h.agf != null ? `A%${Math.round(h.agf)}` : "");
@@ -1417,18 +1776,32 @@ function renderBuilderTab() {
             el("span", "hn", String(h.n)),
             h.name ? el("span", "", shortName(h.name)) : null,
             pct ? el("span", "hp", pct) : null,
+            h.g != null ? el("span", "hg", money.format(h.g)) : null,
           ],
           "hbtn",
           () => toggleDraftHorse(dIdx, legIdx, h.n),
-          { "aria-pressed": active, disabled: h.out }
+          { "aria-pressed": active, disabled: h.out, title: runnerTooltip(h) }
         );
       });
+      const countLabel = lk?.kind === "banko" ? "Banko" : lk?.kind === "hepsi" ? `Hepsi (${selSet.size})` : `${selSet.size} at`;
       return el(
         "div",
         "leg-box",
         el("div", "leg-head",
-          el("b", "", `${r?.no || pool.start + legIdx}. koşu · ${r?.post || "--:--"}`),
-          el("span", "soft", `${selSet.size} at`)
+          el("div", "row",
+            el("b", "", `${r?.no || pool.start + legIdx}. koşu · ${r?.post || "--:--"}`),
+            el("span", lk ? "badge accent" : "soft", countLabel)
+          ),
+          el("div", "leg-actions",
+            btn("Tek", "mini-pill", () => toggleLegBanko(dIdx, legIdx), {
+              "aria-pressed": lk?.kind === "banko",
+              title: "Bu ayağı Banko (Tek) kilitle, kalan bütçeyi diğer ayaklara dağıt",
+            }),
+            btn("Hepsi (H)", "mini-pill", () => toggleLegHepsi(legIdx), {
+              "aria-pressed": lk?.kind === "hepsi",
+              title: "Bu ayaktaki tüm koşan atları seç ve kilitle",
+            })
+          )
         ),
         el("div", "horse-grid", ...pills)
       );
@@ -1438,19 +1811,27 @@ function renderBuilderTab() {
     rightCol.append(
       el("div", "card coupon",
         el("div", "top",
-          el("b", "", draft.customLabel || `${pool.city} ${pool.name}`),
-          el("span", "badge accent", strategyLabel(draft.isManual ? "manual" : draft.strategy))
+          el("div", "row",
+            el("b", "", draft.customLabel || `${pool.city} ${pool.name}`),
+            el("span", "badge accent", strategyLabel(draft.isManual ? "manual" : draft.strategy)),
+            builder.misli > 1 ? el("span", "badge warn", `${builder.misli}x Misli`) : null
+          ),
+          el("div", "leg-actions",
+            btn("At No", "mini-pill", () => { builder.sortBy = "no"; draw(); }, { "aria-pressed": builder.sortBy === "no" }),
+            btn("Model %", "mini-pill", () => { builder.sortBy = "model"; draw(); }, { "aria-pressed": builder.sortBy === "model" })
+          )
         ),
         el("div", "summary-bar",
           el("span", "", `${kExpr} = ${whole.format(draft.combos)} komb.`),
           el("b", "", `${money.format(draft.cost)} TL`),
           el("span", "", `Tahmini tutma: ${probTxt}`)
         ),
-        el("div", "hint-line", "M%: model ihtimali · A%: halk (AGF) · At kutularına dokunarak ekle veya çıkar."),
+        el("div", "hint-line", "M%: model ihtimali · A%: halk (AGF) · Tek / Hepsi seçince kalan bütçe diğer ayaklara otomatik dağıtılır."),
         ...legEls,
         el("div", "draft-footer",
           el("div", "field", el("label", "", "Not / etiket"), noteInput),
-          !draftAff.ok ? el("div", "limit-alert", draftAff.reason) : null,
+          poolClosed ? el("div", "limit-alert", `Gişe kapandı (${pool.post}). Bu kupon kaydedilemez; Kopyala ile not alabilirsiniz.`) : null,
+          !poolClosed && !draftAff.ok ? el("div", "limit-alert", draftAff.reason) : null,
           el("div", "row",
             btn(
               builder.savingIdx === dIdx ? "Kaydediliyor…" : "Bu Kuponu Kaydet",
@@ -1468,11 +1849,12 @@ function renderBuilderTab() {
                   draw();
                 }
               },
-              { disabled: builder.savingIdx !== null || draft.combos < 1 || !draftAff.ok }
+              { disabled: builder.savingIdx !== null || draft.combos < 1 || !draftAff.ok || poolClosed }
             ),
             btn("Kopyala", "btn sm", () => {
               const lines = pool.race_ids.map((rid, i) => `${rMap.get(rid)?.no || pool.start + i}. koşu: ${(draft.selected[i] || []).join("-")}`);
-              copyCouponText(`${pool.city} ${pool.name} (${money.format(draft.cost)} TL)`, lines, `${draft.combos} komb.`);
+              const misliStr = builder.misli > 1 ? ` · ${builder.misli}x Misli` : "";
+              copyCouponText(`${pool.city} ${pool.name}${misliStr} (${money.format(draft.cost)} TL)`, lines, `${draft.combos} komb.`);
             }),
             draft.isManual ? btn("Otomatiğe Dön", "btn sm", () => { recalcDrafts(); draw(); }) : null
           )
@@ -1490,11 +1872,15 @@ function renderSingleBuilder(wallet) {
   if (!races.length) return [el("div", "card coupon soft", "Bugün için koşu bulunamadı.")];
   const r = racesById().get(builder.singleRaceId) || races[0];
   builder.singleRaceId = r.id;
+  const raceClosed = isCouponClosed(data.date, r.post);
+  const r2 = builder.singleBet === "ÇİFTE" ? nextCityRace(r) : null;
+  const cifteInvalid = builder.singleBet === "ÇİFTE" && !r2;
 
   const raceSel = el("select", "input");
   raceSel.id = "s-race";
   for (const item of races) {
-    const opt = el("option", "", `${item.post || "--:--"} · ${item.city} ${item.no}. koşu`);
+    const cl = isCouponClosed(data.date, item.post);
+    const opt = el("option", "", `${item.post || "--:--"} · ${item.city} ${item.no}. koşu${cl ? " · [Kapalı]" : ""}`);
     opt.value = item.id;
     opt.selected = item.id === r.id;
     raceSel.append(opt);
@@ -1502,18 +1888,24 @@ function renderSingleBuilder(wallet) {
   raceSel.addEventListener("change", () => {
     builder.singleRaceId = raceSel.value;
     builder.singleSelected = [];
+    builder.singleSelected2 = [];
     draw();
   });
 
   const singleAff = checkCouponAffordability(wallet, builder.singleStake);
-  const singleAlert = el("div", "limit-alert", singleAff.ok ? "" : singleAff.reason);
-  singleAlert.hidden = singleAff.ok;
+  const blockReason = raceClosed
+    ? `Gişe kapandı: ${r.city} ${r.no}. koşu (${r.post || "--:--"}) başladı, yeni bahis kaydedilemez.`
+    : cifteInvalid
+      ? "Son koşuda Çifte oynanamaz; bir önceki koşuyu seçin."
+      : (!singleAff.ok ? singleAff.reason : "");
+  const singleAlert = el("div", "limit-alert", blockReason);
+  singleAlert.hidden = !blockReason;
 
   const singleSaveBtn = btn(
     builder.savingIdx === "single" ? "Kaydediliyor…" : "Tekil Bahsi Kaydet",
     "btn primary",
     saveSingleToFirestore,
-    { disabled: builder.savingIdx !== null || !singleAff.ok, style: "width:100%" }
+    { disabled: builder.savingIdx !== null || Boolean(blockReason), style: "width:100%" }
   );
 
   const stakeInput = el("input", "input");
@@ -1524,9 +1916,14 @@ function renderSingleBuilder(wallet) {
   stakeInput.addEventListener("input", () => {
     builder.singleStake = parsePositiveNum(stakeInput.value, builder.singleStake);
     const liveAff = checkCouponAffordability(myWalletStatus(), builder.singleStake);
-    singleAlert.textContent = liveAff.ok ? "" : liveAff.reason;
-    singleAlert.hidden = liveAff.ok;
-    singleSaveBtn.disabled = builder.savingIdx !== null || !liveAff.ok;
+    const liveReason = raceClosed
+      ? `Gişe kapandı: ${r.city} ${r.no}. koşu (${r.post || "--:--"}) başladı, yeni bahis kaydedilemez.`
+      : cifteInvalid
+        ? "Son koşuda Çifte oynanamaz; bir önceki koşuyu seçin."
+        : (!liveAff.ok ? liveAff.reason : "");
+    singleAlert.textContent = liveReason;
+    singleAlert.hidden = !liveReason;
+    singleSaveBtn.disabled = builder.savingIdx !== null || Boolean(liveReason);
   });
 
   const noteInput = el("input", "input");
@@ -1545,8 +1942,13 @@ function renderSingleBuilder(wallet) {
     el("div", "field",
       el("label", "", "Bahis türü"),
       el("div", "pill-row",
-        ...["GANYAN", "PLASE", "İKİLİ", "SIRALI İKİLİ", "ÜÇLÜ BAHİS"].map((bt) =>
-          btn(bt, "pill", () => { builder.singleBet = bt; builder.singleSelected = []; draw(); }, { "aria-pressed": builder.singleBet === bt })
+        ...["GANYAN", "PLASE", "İKİLİ", "SIRALI İKİLİ", "ÜÇLÜ BAHİS", "SIRALI ÜÇLÜ", "ÇİFTE"].map((bt) =>
+          btn(bt, "pill", () => {
+            builder.singleBet = bt;
+            builder.singleSelected = [];
+            builder.singleSelected2 = [];
+            draw();
+          }, { "aria-pressed": builder.singleBet === bt })
         )
       )
     ),
@@ -1564,38 +1966,70 @@ function renderSingleBuilder(wallet) {
     singleSaveBtn
   );
 
-  const sortedRunners = [...(r.runners || [])].sort((a, b) => (b.p ?? b.agf ?? 0) - (a.p ?? a.agf ?? 0) || a.n - b.n);
-  const horseBtns = sortedRunners.map((h) => {
-    const idx = builder.singleSelected.indexOf(h.n);
-    const active = idx >= 0;
-    const pct = h.p != null ? `M%${Math.round(h.p * 100)}` : (h.agf != null ? `A%${Math.round(h.agf)}` : "");
-    return btn(
-      [
-        el("span", "hn", active && (builder.singleBet === "SIRALI İKİLİ" || builder.singleBet === "ÜÇLÜ BAHİS") ? `${idx + 1}. #${h.n}` : String(h.n)),
-        h.name ? el("span", "", shortName(h.name)) : null,
-        pct ? el("span", "hp", pct) : null,
-      ],
-      "hbtn",
-      () => {
-        if (active) builder.singleSelected.splice(idx, 1);
-        else builder.singleSelected.push(h.n);
-        draw();
-      },
-      { "aria-pressed": active, disabled: h.out }
+  const orderedPickMode = builder.singleBet === "SIRALI İKİLİ" || builder.singleBet === "SIRALI ÜÇLÜ";
+  const mkHorseGrid = (raceObj, selArr) => {
+    const sortedRunners = sortRunnersList(raceObj.runners || [], builder.sortBy);
+    return el("div", "horse-grid",
+      ...sortedRunners.map((h) => {
+        const idx = selArr.indexOf(h.n);
+        const active = idx >= 0;
+        const pct = h.p != null ? `M%${Math.round(h.p * 100)}` : (h.agf != null ? `A%${Math.round(h.agf)}` : "");
+        return btn(
+          [
+            el("span", "hn", active && orderedPickMode ? `${idx + 1}. #${h.n}` : String(h.n)),
+            h.name ? el("span", "", shortName(h.name)) : null,
+            pct ? el("span", "hp", pct) : null,
+            h.g != null ? el("span", "hg", money.format(h.g)) : null,
+          ],
+          "hbtn",
+          () => {
+            if (active) selArr.splice(idx, 1);
+            else selArr.push(h.n);
+            draw();
+          },
+          { "aria-pressed": active, disabled: h.out, title: runnerTooltip(h) }
+        );
+      })
     );
-  });
+  };
 
-  const rightCard = el(
-    "div",
-    "card coupon",
+  const helpText =
+    builder.singleBet === "SIRALI İKİLİ" ? "1. ve 2. sırayla iki at seçin."
+    : builder.singleBet === "SIRALI ÜÇLÜ" ? "1., 2. ve 3. sırayla tam 3 at seçin (tek kombinasyon)."
+    : builder.singleBet === "ÜÇLÜ BAHİS" ? "3 at seçin (6 sıra kombine edilir)."
+    : builder.singleBet === "ÇİFTE" ? "Art arda iki koşudan en az birer at seçin."
+    : "Oynamak istediğiniz atlara dokunun (M%: model · A%: AGF · yeşil sayı: canlı ganyan).";
+
+  const rightBody = [
     el("div", "top",
-      el("h2", "", `${r.city} ${r.no}. koşu · ${r.post || "--:--"}`),
-      el("span", "badge accent", `${builder.singleSelected.length} at seçili`)
+      el("h2", "", builder.singleBet === "ÇİFTE" && r2 ? `${r.city} ${r.no}-${r2.no}. koşu · ÇİFTE` : `${r.city} ${r.no}. koşu · ${r.post || "--:--"}`),
+      el("div", "leg-actions",
+        btn("At No", "mini-pill", () => { builder.sortBy = "no"; draw(); }, { "aria-pressed": builder.sortBy === "no" }),
+        btn("Model %", "mini-pill", () => { builder.sortBy = "model"; draw(); }, { "aria-pressed": builder.sortBy === "model" })
+      )
     ),
-    el("p", "soft", builder.singleBet === "SIRALI İKİLİ" ? "1. ve 2. sırayla iki at seçin." : builder.singleBet === "ÜÇLÜ BAHİS" ? "3 at seçin (6 sıra kombine edilir)." : "Oynamak istediğiniz atlara dokunun."),
-    el("div", "horse-grid", ...horseBtns)
-  );
+    el("p", "soft", helpText),
+  ];
 
+  if (builder.singleBet === "ÇİFTE") {
+    rightBody.push(
+      el("div", "leg-box",
+        el("div", "leg-head", el("b", "", `1. Ayak · ${r.no}. koşu (${r.post || "--:--"})`), el("span", "badge accent", `${builder.singleSelected.length} at`)),
+        mkHorseGrid(r, builder.singleSelected)
+      ),
+      r2 ? el("div", "leg-box",
+        el("div", "leg-head", el("b", "", `2. Ayak · ${r2.no}. koşu (${r2.post || "--:--"})`), el("span", "badge accent", `${builder.singleSelected2.length} at`)),
+        mkHorseGrid(r2, builder.singleSelected2)
+      ) : el("div", "limit-alert", "Bu şehirde sonraki koşu yok; Çifte için bir önceki koşuyu seçin.")
+    );
+  } else {
+    rightBody.push(
+      el("div", "row", el("span", "badge accent", `${builder.singleSelected.length} at seçili`)),
+      mkHorseGrid(r, builder.singleSelected)
+    );
+  }
+
+  const rightCard = el("div", "card coupon", ...rightBody);
   return [el("div", "split-workspace", leftCard, rightCard)];
 }
 
@@ -1715,7 +2149,8 @@ function renderMyCouponsTab() {
     const decided = ev.hits.filter((h) => h != null);
     const ok = decided.filter(Boolean).length;
     const outcome =
-      ev.status === "win" ? el("div", "outcome res win", `✓ Tuttu · ikramiye ${money.format(ev.payout)} TL (${signed(ev.net)})`)
+      ev.late ? el("div", "outcome soft", "Geç kayıt · kasa ve karneye sayılmaz")
+      : ev.status === "win" ? el("div", "outcome res win", `✓ Tuttu · ikramiye ${money.format(ev.payout)} TL (${signed(ev.net)})`)
       : ev.status === "lose" ? el("div", "outcome res lose", `✗ Tutmadı · ${ok}/${c.legs.length} ayak tuttu`)
       : ev.status === "void" ? el("div", "outcome soft", "Sayılmadı / iptal")
       : decided.length ? el("div", "outcome soft", `${ok}/${decided.length} ayak tuttu, ${c.legs.length - decided.length} ayak kaldı`)
@@ -2395,13 +2830,13 @@ function draw() {
     const cards = (data.races || []).map(raceCard);
     content.append(cards.length ? el("div", "grid-2", ...cards) : el("div", "card coupon soft", "Henüz koşu yok."));
   } else if (tab === "altili") {
-    const cards = (data.altili || []).map((c) => couponCard(c, `Altılı (${c.cost} TL)`));
+    const cards = (data.altili || []).map((c) => couponCard(c, `Altılı (${c.cost} TL)`, true));
     (data.late || [])
       .filter((c) => startMs(c.post) > Date.now())
       .forEach((c) => cards.push(el("div", "card coupon soft", `${c.city} kuponları ilk koşudan yaklaşık 1 saat önce gelecek (${c.at} civarı).`)));
     content.append(cards.length ? el("div", "grid-2", ...cards) : el("div", "card coupon soft", "Henüz altılı kuponu yok."));
   } else if (tab === "multi") {
-    const cards = (data.multi || []).map((c) => couponCard(c, `${c.name} (${c.combos} komb.)`));
+    const cards = (data.multi || []).map((c) => couponCard(c, `${c.name} (${c.combos} komb.)`, false));
     (data.late || [])
       .filter((c) => startMs(c.post) > Date.now())
       .forEach((c) => cards.push(el("div", "card coupon soft", `${c.city} kuponları ilk koşudan yaklaşık 1 saat önce gelecek (${c.at} civarı).`)));

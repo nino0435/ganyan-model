@@ -1264,4 +1264,28 @@ def test_page_runners_pools_and_day_results_data(tmp_path):
     assert by_p["Değerci Deniz"]["morning"]["net"] == 150.0 and by_p["Değerci Deniz"]["morning"]["roi"] == 300.0
     assert by_p["Bitik Bilal"]["martingale"] is True and by_p["Bitik Bilal"]["live"]["net"] == -100.0
 
+    # Bülten meta alanları (jokey, kilo, start, HP, son6, canlı ganyan) tam şemada runners'a aktarılır
+    from ganyan.db import init_db
+    full_db = init_db(str(tmp_path / "full.db"))
+    full_db.execute(
+        "INSERT INTO races (race_id, date, city, race_no, post_time, status, breed, distance, surface, cls) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?)",
+        (f"{date}_Bursa_1", date, "Bursa", 1, "14:00", "scheduled", "Ingiliz", 1400, "Kum", "Handikap 15"),
+    )
+    full_db.execute(
+        "INSERT INTO runners (race_id, prog_no, horse_key, name, weight, jockey, gate, hp, son6, kgs, scratched) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,0)",
+        (f"{date}_Bursa_1", 1, "hk1", "BİRİNCİ", 58.5, "H.KARATAŞ", 4, 62.0, "K1K2Ç3", 14),
+    )
+    full_db.execute(
+        "INSERT INTO agf_snapshots (race_id, prog_no, captured_at, agf_pct, ganyan_live) VALUES (?,?,?,?,?)",
+        (f"{date}_Bursa_1", 1, f"{date}T13:50:00+03:00", 38.5, 2.75),
+    )
+    full_db.commit()
+    d3 = wl.page_data(full_db, state, date, pred_conns=[morning])
+    full_db.close()
+    ru = d3["races"][0]["runners"][0]
+    assert ru["jk"] == "H.KARATAŞ" and ru["kg"] == 58.5 and ru["st"] == 4 and ru["hp"] == 62.0
+    assert ru["s6"] == "K1K2Ç3" and ru["kgs"] == 14 and ru["g"] == 2.75
+
 

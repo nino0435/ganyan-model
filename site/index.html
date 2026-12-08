@@ -362,7 +362,41 @@ select.input{
 .hbtn:disabled{opacity:.38;text-decoration:line-through;cursor:not-allowed}
 .leg-box{padding:10px 0;border-top:1px solid var(--line)}
 .draft-footer{margin-top:6px;padding-top:12px;border-top:1px solid var(--line)}
-.leg-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.leg-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px 8px}
+.leg-actions{display:inline-flex;align-items:center;gap:5px}
+.mini-pill{
+  min-height:30px;padding:3px 9px;border-radius:999px;border:1px solid var(--line-strong);
+  background:var(--card-subtle);color:var(--ink);font-size:.76rem;font-weight:700;cursor:pointer;
+  transition:background-color .12s,border-color .12s,color .12s;
+}
+.mini-pill:hover{border-color:var(--accent)}
+.mini-pill[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.hbtn .hg{font-size:.73rem;font-weight:700;color:var(--accent)}
+.hbtn[aria-pressed=true] .hg{color:var(--on-accent)}
+
+/* Koşular içi bülten (tüm koşanlar) */
+.bulten-wrap{margin-top:12px}
+.bulten-row{
+  padding:8px 0;border-top:1px solid var(--line);
+  display:flex;flex-direction:column;gap:3px;
+}
+.bulten-row:first-child{border-top:0}
+.bulten-top{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+.bulten-horse{display:inline-flex;align-items:center;gap:7px;min-width:0}
+.bulten-metrics{
+  display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;
+  font-size:.78rem;font-variant-numeric:tabular-nums;
+}
+.bulten-meta{font-size:.77rem;color:var(--soft);line-height:1.35}
+.race-foot{
+  display:flex;justify-content:flex-end;align-items:center;gap:8px;
+  margin-top:10px;padding-top:10px;border-top:1px solid var(--line);
+}
+.bet-actions{display:inline-flex;align-items:center;gap:6px}
+.card-actions{
+  display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;
+  margin-top:12px;padding-top:10px;border-top:1px solid var(--line);
+}
 .badge{
   display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;
   background:var(--chip);color:var(--ink);font-size:.74rem;font-weight:700;
