@@ -43,7 +43,7 @@ done
 
 upsert_job "ganyan-v6-sabah"       "40 9 * * *"            "$V6_URI"     '{"ref":"main"}' "Ganyan V6 canli sabah (TR 09:40-13:43)"
 upsert_job "ganyan-v6-ogle"        "45 13 * * *"           "$V6_URI"     '{"ref":"main"}' "Ganyan V6 canli ogle (TR 13:45-17:33)"
-upsert_job "ganyan-v6-aksam"       "34 17 * * *"           "$V6_URI"     '{"ref":"main"}' "Ganyan V6 canli aksam (TR 17:34-21:38)"
+upsert_job "ganyan-v6-aksam"       "34 17 * * *"           "$V6_URI"     '{"ref":"main"}' "Ganyan V6 canli aksam (TR 17:34-23:00)"
 # GitHub'ın kendi cron'u güvenilmez (15 Kas'ta saatlerce geciktirdi/atladı): toplama iş akışlarını da buradan tetikle.
 upsert_job "ganyan-tahmin-topla"   "30 7-17 * * *"         "$TOPLA_URI"  '{"ref":"main"}' "Gazete/bülten tahmin toplama (TR 07:30-17:30 saatlik)"
 upsert_job "canli-oran-sabah"      "55 9 * * *"            "$CANLI_URI"  '{"ref":"main"}' "Canli oran toplayici (TR 09:55)"

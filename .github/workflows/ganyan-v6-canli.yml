@@ -2,7 +2,7 @@ name: Ganyan V6 Canlı
 
 # Mac bağımsız V7 (v7_tcjp) + V8 (v8_an) + V9 (v9_kssb) + V10 (v10_hlb) günlük güncelleme ve canlı koşu-öncesi tahmin döngüsü (V5 ve V6 emekli).
 # fund_06 (AGF'siz saf-güç teşhis modeli, reports/BENTER.md) ek olarak kaydedilir; canlı varsayılan hâlâ v10_hlb'dir.
-# Cloud Scheduler günde 3 oturum tetikler (TR 09:40 -> 13:43, 13:45 -> 17:33, 17:34 -> 21:38).
+# Cloud Scheduler günde 3 oturum tetikler (TR 09:40 -> 13:43, 13:45 -> 17:33, 17:34 -> 23:00 [tüm koşular bitince erken çıkar]).
 on:
   workflow_dispatch:
     inputs:
@@ -13,6 +13,11 @@ on:
         type: string
       force_update:
         description: "Günlük TJK + Yenibeygir hız/galop güncellemesini zorla"
+        required: false
+        default: false
+        type: boolean
+      settle_only:
+        description: "Yalnız son aktif günün bekleyen sonuçlarını çek, bahisleri kapat ve sayfayı tazele"
         required: false
         default: false
         type: boolean
@@ -31,7 +36,7 @@ env:
 jobs:
   canli:
     runs-on: ubuntu-latest
-    timeout-minutes: 300
+    timeout-minutes: 345
     steps:
       - name: Depoyu indir
         uses: actions/checkout@v4
@@ -89,6 +94,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           INPUT_MAX_MIN: ${{ inputs.max_minutes }}
           INPUT_FORCE_UPDATE: ${{ inputs.force_update }}
+          INPUT_SETTLE_ONLY: ${{ inputs.settle_only }}
         shell: bash
         run: |
           set -u
@@ -147,6 +153,20 @@ jobs:
           CUR_HM="$(date '+%H%M')"
           NEED_BACKUP=0
 
+          if [ "$INPUT_SETTLE_ONLY" = "true" ]; then
+            TARGET_DATE="${LAST_UPD:-$TODAY}"
+            echo "[$(date '+%H:%M:%S')] Sonuç kapanış turu başlıyor (${TARGET_DATE})..." | tee -a state/forward_v5.log
+            python -u scripts/update_daily.py --date "$TARGET_DATE" --db data/ganyan.db | tee -a state/forward_v5.log || true
+            python -u scripts/run_virtual_bayi.py --main-db data/ganyan.db --state-db state/forward_v5.db place-a --date "$TARGET_DATE" | tee -a state/forward_v5.log || true
+            python -u scripts/run_virtual_bayi.py --main-db data/ganyan.db --state-db state/forward_v5.db settle | tee -a state/forward_v5.log || true
+            python scripts/send_whatsapp_links.py --main-db data/ganyan.db --state-db state/forward_v5.db --date "$TARGET_DATE" --out state/KUPON.md --json state/KUPON.json --fetch-program || true
+            python scripts/forward_v5_report.py --db data/ganyan.db --forward-db state/forward_v5.db --out state/FORWARD_V5.md || true
+            python scripts/run_virtual_bayi.py --state-db state/forward_v5.db report --out state/VIRTUAL_BAYI.md || true
+            push_state "v6 sonuç kapanışı ${TARGET_DATE} $(date '+%H:%M:%S')"
+            upload_backup
+            exit 0
+          fi
+
           if [ "$INPUT_FORCE_UPDATE" = "true" ] || { [ "$LAST_UPD" != "$TODAY" ] && [ "$CUR_HM" -ge "0930" ]; }; then
             echo "[$(date '+%H:%M:%S')] Günlük güncelleme başlıyor (${TODAY})..." | tee -a state/forward_v5.log
             # Güncelleme + model hazırlığı ~50 dk sürer; sayfadaki geri sayım beklemesin diye önce yalnız program
@@ -181,14 +201,14 @@ jobs:
               end_dt = now + datetime.timedelta(minutes=float(max_m))
           else:
               hm = now.hour * 60 + now.minute
-              if hm < 9 * 60 + 25 or hm >= 21 * 60 + 38:
+              if hm < 9 * 60 + 25 or hm >= 23 * 60:
                   end_dt = now + datetime.timedelta(seconds=30)
               elif hm < 13 * 60 + 40:
                   end_dt = now.replace(hour=13, minute=43, second=0, microsecond=0)
               elif hm < 17 * 60 + 30:
                   end_dt = now.replace(hour=17, minute=33, second=0, microsecond=0)
               else:
-                  end_dt = now.replace(hour=21, minute=38, second=0, microsecond=0)
+                  end_dt = now.replace(hour=23, minute=0, second=0, microsecond=0)
           print(int(end_dt.timestamp()))
           PY
           )"
@@ -205,6 +225,7 @@ jobs:
           [ -s "data/forward_models/${TODAY}_v10_hlb.pkl" ] && V10_MODEL_EXISTED=1
           [ -s "data/forward_models/${TODAY}_fund_06.pkl" ] && FUND06_MODEL_EXISTED=1
 
+          ALL_DONE=0
           while true; do
             BEFORE_N="$(pred_count)"
             python -u scripts/forward_v5.py \
@@ -253,6 +274,13 @@ jobs:
               NEED_BACKUP=1
             fi
 
+            # Akşam oturumunda günün tüm koşuları ve altılı ikramiyeleri sonuçlandıysa 23:00'ı beklemeden çık.
+            if [ "$(date '+%H%M')" -ge "1735" ] && python scripts/run_virtual_bayi.py --main-db data/ganyan.db --state-db state/forward_v5.db day-done --date "$TODAY"; then
+              echo "[$(date '+%H:%M:%S')] Günün tüm koşuları ve altılıları sonuçlandı; akşam oturumu kapanıyor." | tee -a state/forward_v5.log
+              ALL_DONE=1
+              break
+            fi
+
             NOW_EPOCH="$(date +%s)"
             REM=$(( END_EPOCH - NOW_EPOCH ))
             if [ "$REM" -le 0 ]; then
@@ -265,14 +293,13 @@ jobs:
             fi
           done
 
-          if [ "$(date '+%H%M')" -ge "2130" ]; then
+          if [ "$ALL_DONE" = "1" ] || [ "$(date '+%H%M')" -ge "2130" ]; then
             python scripts/update_daily.py --date "$TODAY" --db data/ganyan.db || true
-            # Günün son koşularının tuttu/tutmadı'sı da sayfaya düşsün (A izi bahisleri yine ertesi sabah kapanır).
+            # Sanal bayi: günün kapanışa yakın v7/v8/v9/v10 + Track A bahislerini yerleştir ve tüm izleri hemen kapat.
+            python -u scripts/run_virtual_bayi.py --main-db data/ganyan.db --state-db state/forward_v5.db place-a --date "$TODAY" | tee -a state/forward_v5.log || true
             python -u scripts/run_virtual_bayi.py --main-db data/ganyan.db --state-db state/forward_v5.db settle | tee -a state/forward_v5.log || true
             python scripts/send_whatsapp_links.py --main-db data/ganyan.db --state-db state/forward_v5.db --date "$TODAY" --out state/KUPON.md --json state/KUPON.json --fetch-program || true
             python scripts/forward_v5_report.py --db data/ganyan.db --forward-db state/forward_v5.db --out state/FORWARD_V5.md || true
-            # Sanal bayi: günün kapanışa yakın v7/v8/v9/v10 + Track A bahislerini yerleştir ve raporu tazele.
-            python -u scripts/run_virtual_bayi.py --main-db data/ganyan.db --state-db state/forward_v5.db place-a --date "$TODAY" | tee -a state/forward_v5.log || true
             python scripts/run_virtual_bayi.py --state-db state/forward_v5.db report --out state/VIRTUAL_BAYI.md || true
             NEED_BACKUP=1
           fi

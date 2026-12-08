@@ -1135,3 +1135,62 @@ def test_page_marks_non_runners_and_shows_horse_names(tmp_path):
     assert [b["persona"] for b in race["morning"]] == ["Mantıklı Mehmet", "İkili İlhan"]
     assert race["morning"][0]["picks"] == [{"n": 1, "name": "AT 1", "agf": 33.0, "out": False}]
     assert [h["out"] for h in race["morning"][1]["picks"]] == [False, True]
+
+
+def test_day_done_and_late_altili_live_results(tmp_path, monkeypatch):
+    """day-done: tüm koşular ve altılı ikramiyeleri kapanmadan 3, hepsi kapanınca 0 döner;
+    son koşu GANYAN'dan sonra geç gelen altılı ikramiyesi de live-results ile yakalanır."""
+    import datetime as dt
+    from types import SimpleNamespace
+    from ganyan.db import init_db
+
+    date = "2026-08-02"
+    main_path = str(tmp_path / "main.db")
+    state_path = str(tmp_path / "state.db")
+    main = init_db(main_path)
+    for no, post in ((1, "19:00"), (2, "19:30"), (3, "20:00"), (4, "20:30"), (5, "21:00"), (6, "21:30")):
+        rid = f"{date}_Adana_{no}"
+        status = "result" if no < 6 else "scheduled"
+        main.execute("INSERT INTO races (race_id, date, city, race_no, post_time, status) VALUES (?,?,?,?,?,?)",
+                     (rid, date, "Adana", no, post, status))
+        main.execute("INSERT INTO runners (race_id, prog_no, horse_key, finish, ganyan) VALUES (?,1,?,?,2.0)",
+                     (rid, f"h{no}", 1 if no < 6 else None))
+    main.execute("INSERT INTO altili (date, city, which, start_race, end_race, legs, payout) VALUES (?,?,?,?,?,NULL,NULL)",
+                 (date, "Adana", 1, 1, 6))
+    main.commit()
+    main.close()
+
+    state = sqlite3.connect(state_path)
+    vb.ensure_schema(state)
+    state.close()
+
+    args = SimpleNamespace(date=date, main_db=main_path, state_db=state_path, res_dir=str(tmp_path / "res"))
+    assert vb.cmd_day_done(args) == 3
+
+    blank = ("name", "name_raw", "age", "sex", "sire", "dam", "weight", "jockey", "owner", "trainer", "gate", "hp",
+             "time_s", "agf_close", "agf_close_rank")
+    rid6 = f"{date}_Adana_6"
+    parsed = {
+        "races": [{"race_id": rid6, "date": date, "city": "Adana", "race_no": 6, "post_time": "21:30",
+                   "yg_no": None, "cls": "", "breed": "", "distance": None, "surface": "", "status": "result"}],
+        "runners": [{**dict.fromkeys(blank), "race_id": rid6, "horse_key": "h6", "finish": 1, "ganyan": 2.5, "scratched": 0}],
+        "bets": [{"race_id": rid6, "bet": "GANYAN", "combo": "1", "payout": 2.5}],
+        "altili": [],
+    }
+    monkeypatch.setattr(vb, "tjk_get", lambda url, **k: (200, b"x"))
+    monkeypatch.setattr(vb, "parse_results_file", lambda path, date, city: parsed)
+    monkeypatch.setattr(vb, "LIVE_RESULT_GAP_S", 0)
+
+    t1 = dt.datetime.fromisoformat(f"{date}T21:45:00+03:00")
+    # Önce yalnız 6. koşu GANYAN gelir -> koşu kapanır ama altılı hâlâ NULL olduğundan day-done = 3
+    assert vb.cmd_live_results(args, now=t1) == 0
+    assert vb.cmd_day_done(args) == 3
+
+    # 3 dk sonra altılı satırı CSV'ye düşer -> live-results yakalar ve day-done = 0 olur
+    parsed["altili"] = [{"date": date, "city": "Adana", "which": 1, "start_race": 1, "end_race": 6,
+                         "legs": [[1]] * 6, "payout": 1250.0}]
+    t2 = dt.datetime.fromisoformat(f"{date}T21:48:00+03:00")
+    assert vb.cmd_live_results(args, now=t2) == 0
+    assert vb.cmd_day_done(args) == 0
+    assert vb.cmd_live_results(args, now=t2) == 3
+

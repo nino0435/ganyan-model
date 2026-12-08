@@ -17,11 +17,17 @@ IST = ZoneInfo("Europe/Istanbul")
 
 
 def _results_incomplete(conn, fn, ds, city):
-    """True if the results CSV is missing or has fewer races than the program (TJK may publish it partially)."""
+    """True if the results CSV is missing, has fewer races than the program, or DB still has unfinished races."""
     if not os.path.exists(fn):
         return True
     n_prog = conn.execute("SELECT COUNT(*) FROM races WHERE date = ? AND city = ?", (ds, city)).fetchone()[0]
-    return _race_count(fn) < n_prog
+    if _race_count(fn) < n_prog:
+        return True
+    n_open = conn.execute(
+        "SELECT COUNT(*) FROM races WHERE date = ? AND city = ? AND COALESCE(status, '') NOT IN ('result', 'cancelled')",
+        (ds, city),
+    ).fetchone()[0]
+    return n_open > 0
 
 
 def _race_count(fn):
@@ -66,19 +72,21 @@ def update_daily(date_str, db_path="data/ganyan.db", res_dir="data/raw/results",
                 upsert_program(conn, parsed)
 
     # 2. Results CSVs for d-1 and d
+    today_ist = datetime.datetime.now(IST).date()
     for res_d in (d_prev, d):
         ds = res_d.isoformat()
         cities = domestic_cities(res_d, page_type="GunlukYarisSonuclari") if fetch else []
         for city in cities:
             fn = os.path.join(res_dir, f"{ds}_{city}.csv")
             if fetch and _results_incomplete(conn, fn, ds, city):
-                st, data = get(results_csv_url(res_d, city))
+                bust = int(time.time()) if res_d >= today_ist else None
+                st, data = get(results_csv_url(res_d, city, cache_bust=bust))
                 time.sleep(DELAY)
                 if st == 200 and data:
                     open(fn, "wb").write(data)
             if os.path.exists(fn) and os.path.getsize(fn) > 0:
                 parsed = parse_results_file(fn, date=ds, city=city)
-                if res_d >= datetime.datetime.now(IST).date():
+                if res_d >= today_ist:
                     parsed = _finished_only(parsed, ds, city)
                 upsert_results(conn, parsed)
 

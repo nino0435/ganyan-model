@@ -143,4 +143,8 @@ def test_results_incomplete_detects_partial_csv(tmp_path):
     partial.write_text("Ankara;(1. Yarış Günü);24/10/2026\n1. Kosu :   17.45;x\n", encoding="utf-8")
     assert n > 1 and _results_incomplete(conn, str(partial), "2026-10-24", "Ankara")
     assert _results_incomplete(conn, str(tmp_path / "yok.csv"), "2026-10-24", "Ankara")
+    # CSV'de tüm başlıklar olsa bile DB'de hâlâ sonuçlanmamış koşu varsa eksik sayılır
+    conn.execute("UPDATE races SET status = 'scheduled' WHERE date='2026-10-24' AND city='Ankara' AND race_no = 1")
+    conn.commit()
+    assert _results_incomplete(conn, RES_FIX, "2026-10-24", "Ankara")
     conn.close()

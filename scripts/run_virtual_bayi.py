@@ -646,31 +646,39 @@ def cmd_settle(args):
         state_conn.close()
 
 
-LIVE_RESULT_AFTER_MIN, LIVE_RESULT_GIVE_UP_MIN, LIVE_RESULT_GAP_S = 4, 90, 150
+LIVE_RESULT_AFTER_MIN, LIVE_RESULT_GIVE_UP_MIN, LIVE_RESULT_GAP_S = 4, 180, 60
 
 
 def cmd_live_results(args, now=None):
-    """Gün içi sonuç: başlama saatinden 4-90 dk geçmiş, sonucu yazılmamış koşusu olan şehrin TJK sonuç CSV'sini
-    (şehir başına en sık 150 sn'de bir) çeker, yalnız kazananı ve ikramiye satırı (GANYAN dahil) yazılmış koşuları
-    yazar ve bekleyen bahisleri kapatır. İkramiyesi henüz yazılmamış koşu settle edilseydi ganyan 0 TL'lik "tuttu",
-    diğer türler "oynanmadı" diye kalıcı kapanırdı.
+    """Gün içi sonuç: başlama saatinden 4-180 dk geçmiş, sonucu yazılmamış koşusu ya da ikramiyesi henüz
+    düşmemiş altılısı olan şehrin TJK sonuç CSV'sini (şehir başına en sık 60 sn'de bir) çeker, yalnız kazananı ve
+    ikramiye satırı (GANYAN dahil) yazılmış koşuları yazar ve bekleyen bahisleri kapatır. İkramiyesi henüz
+    yazılmamış koşu settle edilseydi ganyan 0 TL'lik "tuttu", diğer türler "oynanmadı" diye kalıcı kapanırdı.
 
     Kısmi dosyada kazananı olmayan koşu iptal sayılmaz (henüz koşulmamış olabilir); gerçek iptali akşamki tam
     güncelleme yazar. Tahminler etkilenmez: forward_v5 günün sonuç sütunlarını zaten maskeler.
-    Dönüş 0: yeni sonuç yazıldı (sayfa tazelenmeli), 3: yeni bir şey yok.
+    Dönüş 0: yeni sonuç veya altılı ikramiyesi yazıldı (sayfa tazelenmeli), 3: yeni bir şey yok.
     """
     now = now or datetime.datetime.now(ZoneInfo("Europe/Istanbul"))
     lo, hi = datetime.timedelta(minutes=LIVE_RESULT_AFTER_MIN), datetime.timedelta(minutes=LIVE_RESULT_GIVE_UP_MIN)
     main_conn = _open(args.main_db)
     fresh = 0
     try:
+        open_races = list(main_conn.execute(
+            "SELECT city, post_time FROM races WHERE date = ? AND post_time IS NOT NULL "
+            "AND COALESCE(status, '') NOT IN ('result', 'cancelled')",
+            (args.date,),
+        ))
+        open_altili = list(main_conn.execute(
+            "SELECT a.city, r.post_time FROM altili a "
+            "JOIN races r ON r.race_id = a.date || '_' || a.city || '_' || a.end_race "
+            "WHERE a.date = ? AND a.legs IS NULL AND r.post_time IS NOT NULL "
+            "AND COALESCE(r.status, '') != 'cancelled'",
+            (args.date,),
+        ))
         due = sorted({
             city
-            for city, post in main_conn.execute(
-                "SELECT city, post_time FROM races WHERE date = ? AND post_time IS NOT NULL "
-                "AND COALESCE(status, '') NOT IN ('result', 'cancelled')",
-                (args.date,),
-            )
+            for city, post in open_races + open_altili
             if lo <= now - datetime.datetime.fromisoformat(f"{args.date}T{post}:00+03:00") <= hi
         })
         for city in due:
@@ -687,22 +695,51 @@ def cmd_live_results(args, now=None):
             done = {r["race_id"] for r in parsed["races"] if r["status"] == "result" and r["race_id"] in paid_ids}
             known = {rid for (rid,) in main_conn.execute(
                 "SELECT race_id FROM races WHERE date = ? AND city = ? AND status = 'result'", (args.date, city))}
-            if not done - known:
+            done_altili = [a for a in parsed["altili"] if f"{args.date}_{city}_{a['end_race']}" in done]
+            known_altili = {int(w) for (w,) in main_conn.execute(
+                "SELECT which FROM altili WHERE date = ? AND city = ? AND legs IS NOT NULL", (args.date, city))}
+            new_races = done - known
+            new_altili = [a for a in done_altili if int(a["which"]) not in known_altili]
+            if not new_races and not new_altili:
                 continue
             upsert_results(main_conn, {
                 "races": [r for r in parsed["races"] if r["race_id"] in done],
                 "runners": [x for x in parsed["runners"] if x["race_id"] in done],
                 "bets": [b for b in parsed["bets"] if b["race_id"] in done],
-                "altili": [a for a in parsed["altili"] if f"{args.date}_{city}_{a['end_race']}" in done],
+                "altili": done_altili,
             })
-            fresh += len(done - known)
+            fresh += len(new_races) + len(new_altili)
     finally:
         main_conn.close()
     if not fresh:
         return 3
-    print(f"[virtual_bayi] live-results: {fresh} koşunun sonucu yazıldı")
+    print(f"[virtual_bayi] live-results: {fresh} yeni sonuç/altılı yazıldı")
     cmd_settle(args)
     return 0
+
+
+def cmd_day_done(args):
+    """Günün tüm koşuları ve altılı ikramiyeleri sonuçlandıysa 0, hâlâ bekleyen varsa 3 döner."""
+    main_conn = _open(args.main_db)
+    try:
+        total = main_conn.execute("SELECT COUNT(*) FROM races WHERE date = ?", (args.date,)).fetchone()[0]
+        if total == 0:
+            return 3
+        open_races = main_conn.execute(
+            "SELECT COUNT(*) FROM races WHERE date = ? AND COALESCE(status, '') NOT IN ('result', 'cancelled')",
+            (args.date,),
+        ).fetchone()[0]
+        if open_races > 0:
+            return 3
+        open_altili = main_conn.execute(
+            "SELECT COUNT(*) FROM altili a "
+            "LEFT JOIN races r ON r.race_id = a.date || '_' || a.city || '_' || a.end_race "
+            "WHERE a.date = ? AND a.legs IS NULL AND COALESCE(r.status, '') != 'cancelled'",
+            (args.date,),
+        ).fetchone()[0]
+        return 0 if open_altili == 0 else 3
+    finally:
+        main_conn.close()
 
 
 # ----------------------------------------------------------------------------- report
@@ -838,6 +875,10 @@ def build_arg_parser():
     p.add_argument("--date", required=True)
     p.add_argument("--res-dir", default="data/raw/results_live")
     p.set_defaults(func=cmd_live_results)
+
+    p = sub.add_parser("day-done", help="Günün tüm koşuları ve altılı ikramiyeleri sonuçlandıysa 0 döner")
+    p.add_argument("--date", required=True)
+    p.set_defaults(func=cmd_day_done)
 
     p = sub.add_parser("settle", help="Bekleyen bahisleri sonuçlanmış koşularla kapat")
     p.set_defaults(func=cmd_settle)
