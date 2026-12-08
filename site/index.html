@@ -226,6 +226,9 @@ summary::-webkit-details-marker{display:none}
   display:inline-flex;align-items:center;padding:2px 7px;border-radius:999px;
   background:var(--warn);color:var(--warn-ink);font-size:.7rem;font-weight:800;letter-spacing:.03em;
 }
+.tag-star.early{
+  background:var(--card-subtle);color:var(--warn-ink);border:1px solid var(--warn);
+}
 .chip{
   font-variant-numeric:tabular-nums;white-space:nowrap;
   color:var(--soft);font-size:.84rem;font-weight:600;
@@ -373,6 +376,28 @@ select.input{
 .mini-pill[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
 .hbtn .hg{font-size:.73rem;font-weight:700;color:var(--accent)}
 .hbtn[aria-pressed=true] .hg{color:var(--on-accent)}
+.hbtn .hv{
+  padding:1px 5px;border-radius:999px;background:var(--warn);color:var(--warn-ink);
+  font-size:.68rem;font-weight:800;letter-spacing:.02em;
+}
+.hbtn[aria-pressed=true] .hv{background:rgba(255,255,255,.22);color:var(--on-accent)}
+
+/* Günün Değer Fırsatları vitrini ve süzgeç */
+.opp-strip{padding:14px 16px;margin-bottom:14px;border:1px solid var(--warn)}
+.opp-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:6px 12px}
+.opp-grid{display:grid;grid-template-columns:1fr;gap:10px;margin-top:10px}
+@media (min-width:760px){.opp-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.opp-item{
+  padding:11px 12px;border-radius:11px;border:1px solid var(--line);background:var(--card-subtle);
+  display:flex;flex-direction:column;gap:8px;
+}
+.opp-item.closed{opacity:.62}
+.opp-horse{display:flex;flex-wrap:wrap;align-items:center;gap:7px}
+.opp-actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:2px}
+.races-toolbar{
+  display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;
+  margin-bottom:10px;
+}
 
 /* Koşular içi bülten (tüm koşanlar) */
 .bulten-wrap{margin-top:12px}

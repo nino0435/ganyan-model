@@ -607,3 +607,66 @@ export function checkCouponAffordability(wallet, costTl) {
 function round2(n) {
   return Math.round(n * 100) / 100;
 }
+
+/**
+ * Tek bir at için değer (model / AGF ayrışması) kontrolü.
+ * Kural (docs/KUMARBAZ_BULGULAR.md): p_model >= %8 ve p_model / agf_payı >= 1.5.
+ * Koşmayan (out) veya eksik verili atlarda null döner.
+ */
+export function runnerValueInfo(runner, raceRunners = null) {
+  if (!runner || runner.out) return null;
+  const p = Number(runner.p);
+  const rawAgf = Number(runner.agf);
+  if (!Number.isFinite(p) || p < 0.08 || !Number.isFinite(rawAgf) || rawAgf <= 0) {
+    return null;
+  }
+  let agfShare = rawAgf / 100;
+  if (Array.isArray(raceRunners) && raceRunners.length) {
+    const sum = raceRunners.reduce((acc, h) => {
+      if (!h || h.out) return acc;
+      const v = Number(h.agf);
+      return Number.isFinite(v) && v > 0 ? acc + v : acc;
+    }, 0);
+    if (sum > 0) agfShare = rawAgf / sum;
+  }
+  const denom = Math.max(agfShare, 0.003);
+  const ratio = p / denom;
+  if (ratio < 1.5) return null;
+  return {
+    p,
+    agfShare,
+    agfPct: round2(agfShare * 100),
+    ratio: Math.round(ratio * 10) / 10,
+  };
+}
+
+/**
+ * Günün koşularından değer fırsatı (Değerci / Dengeli Derya) çıkaran atları toplar.
+ * Canlı tahmin gelmişse confirmed=true (CANLI), henüz gelmemişse confirmed=false (SABAH).
+ */
+export function collectValueOpportunities(races) {
+  const out = [];
+  for (const r of races || []) {
+    const runners = r?.runners || [];
+    const hits = [];
+    for (const h of runners) {
+      const val = runnerValueInfo(h, runners);
+      if (val) hits.push({ runner: h, value: val });
+    }
+    if (!hits.length) continue;
+    hits.sort((a, b) => b.value.ratio - a.value.ratio || b.value.p - a.value.p);
+    const confirmed = Boolean((r.live || []).length > 0);
+    out.push({
+      race: r,
+      runner: hits[0].runner,
+      value: hits[0].value,
+      allHits: hits,
+      confirmed,
+    });
+  }
+  out.sort((a, b) => {
+    if (a.confirmed !== b.confirmed) return a.confirmed ? -1 : 1;
+    return b.value.ratio - a.value.ratio || String(a.race.post || "").localeCompare(String(b.race.post || ""));
+  });
+  return out;
+}

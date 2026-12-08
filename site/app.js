@@ -26,11 +26,13 @@ import {
 import {
   buildPersonalKarne,
   checkCouponAffordability,
+  collectValueOpportunities,
   computeHitProb,
   computeWalletStatus,
   evaluateSavedCoupon,
   generateCouponPlan,
   isCouponClosed,
+  runnerValueInfo,
   strategyLabel,
 } from "./coupon_math.js";
 
@@ -75,6 +77,7 @@ let karneView = "personas";      // "personas" | "days"
 let personaTrack = "morning";    // "morning" | "live"
 let personaSort = "net";         // "net" | "roi" | "hit" | "default"
 let bultenSort = "no";           // "no" | "model"
+let racesFilter = "all";         // "all" | "value"
 const DEFAULT_USER_DOMAIN = "@ganyan.uye";
 function toAuthEmail(raw) {
   const s = String(raw || "").trim().toLowerCase();
@@ -236,10 +239,11 @@ function runnerMetaLine(h) {
   return bits.join(" · ");
 }
 
-function runnerTooltip(h) {
+function runnerTooltip(h, val = null) {
   const parts = [`${h.n} ${h.name || ""}`.trim()];
   if (h.p != null) parts.push(`Model %${Math.round(h.p * 100)}`);
   if (h.agf != null) parts.push(`AGF %${Math.round(h.agf)}`);
+  if (val) parts.push(`DEĞER ×${val.ratio} (piyasanın gözden kaçırdığı aday)`);
   if (h.g != null) parts.push(`Ganyan ${money.format(h.g)}`);
   const meta = runnerMetaLine(h);
   if (meta) parts.push(meta);
@@ -288,6 +292,20 @@ function transferRaceBetToBuilder(race, betGroup = null) {
       ? `${race.city} ${race.no}. koşu ${builder.singleBet} Kupon Yap’a aktarıldı ✓`
       : `${race.city} ${race.no}. koşu seçildi ✓`
   );
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+function transferValueOppToBuilder(race, runner, betType = "PLASE") {
+  if (!race || !runner) return;
+  builder.mode = "single";
+  builder.singleRaceId = race.id;
+  builder.singleBet = betType;
+  builder.singleSelected = [Number(runner.n)];
+  builder.singleSelected2 = [];
+  const val = runnerValueInfo(runner, race.runners);
+  builder.singleNote = `Değer fırsatı${val ? ` (×${val.ratio})` : ""} · ${betType === "PLASE" ? "Plase" : "Ganyan"}`;
+  tab = "builder";
+  showToast(`${race.city} ${race.no}. koşu #${runner.n} ${betType} Kupon Yap’a aktarıldı ✓`);
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
@@ -952,12 +970,20 @@ function renderRaceBulten(r) {
   const runners = r.runners || [];
   if (!runners.length) return null;
   const activeCount = runners.filter((h) => !h.out).length;
+  const raceOpen = data?.date ? !isCouponClosed(data.date, r.post) : false;
   const sorted = sortRunnersList(runners, bultenSort);
   const rows = sorted.map((h) => {
+    const val = runnerValueInfo(h, runners);
     const metrics = [];
+    if (val) metrics.push(el("span", "tag-star", `DEĞER ×${val.ratio}`));
     if (h.p != null) metrics.push(el("span", "badge accent", `Model %${Math.round(h.p * 100)}`));
     if (h.agf != null) metrics.push(el("span", "badge", `AGF %${Math.round(h.agf)}`));
     if (h.g != null) metrics.push(el("span", "badge", `G ${money.format(h.g)}`));
+    if (val && raceOpen) {
+      metrics.push(btn("Plase →", "mini-pill", () => transferValueOppToBuilder(r, h, "PLASE"), {
+        title: "Bu değer adayını Kupon Yap’a Plase (dengeli seçenek) olarak aktar",
+      }));
+    }
     const meta = runnerMetaLine(h);
     return el("div", "bulten-row",
       el("div", "bulten-top",
@@ -1021,19 +1047,84 @@ function raceChip(r) {
   return el("span", wins ? "chip done" : "chip", decided.length ? `${wins}/${decided.length} tuttu` : "bitti");
 }
 
-function raceCard(r) {
+function raceCard(r, oppMap = null) {
+  const opp = oppMap ? oppMap.get(r.id) : null;
+  const tagEl = r.star || opp?.confirmed
+    ? el("span", "tag-star", "DEĞER")
+    : opp
+      ? el("span", "tag-star early", "SABAH DEĞER")
+      : null;
   const titleEl = el(
     "span",
     "race-title",
     r.live.length ? el("span", "dot-live") : null,
     el("span", "", `${r.post || "--:--"} · ${raceName(r)}`),
-    r.star ? el("span", "tag-star", "DEĞER") : null
+    tagEl
   );
   const d = el("details", "card", el("summary", "", titleEl, raceChip(r)), el("div", "body", ...raceBody(r)));
   d.dataset.start = r.post || "";
   d.open = openRaces.has(r.id);
   d.addEventListener("toggle", () => (d.open ? openRaces.add(r.id) : openRaces.delete(r.id)));
   return d;
+}
+
+function renderValueShowcase(opps) {
+  const head = el("div", "opp-head",
+    el("div", "row",
+      el("b", "", "Günün Değer Fırsatları"),
+      el("span", "tag-star", `${opps.length} koşu`)
+    ),
+    el("span", "soft", "Model ≥ %8 ve AGF’nin ≥ 1,5 katı · Plase en dengeli seçenek")
+  );
+  if (!opps.length) {
+    return el("section", "card opp-strip",
+      head,
+      el("p", "soft", "Şu an değer kriterini geçen at yok; canlı oranlar geldikçe (koşuya ~7 dk kala) güncellenir.")
+    );
+  }
+  const ordered = [...opps].sort((a, b) => {
+    const aClosed = data?.date ? isCouponClosed(data.date, a.race.post) : false;
+    const bClosed = data?.date ? isCouponClosed(data.date, b.race.post) : false;
+    if (aClosed !== bClosed) return aClosed ? 1 : -1;
+    if (a.confirmed !== b.confirmed) return a.confirmed ? -1 : 1;
+    return b.value.ratio - a.value.ratio;
+  });
+  const items = ordered.map((opp) => {
+    const { race: r, runner: h, value: v, confirmed } = opp;
+    const closed = data?.date ? isCouponClosed(data.date, r.post) : false;
+    const res = r.result || [];
+    const hitWin = res.length && Number(res[0]) === Number(h.n);
+    const hitPlase = res.length && res.slice(0, 2).map(Number).includes(Number(h.n));
+    return el("div", closed ? "opp-item closed" : "opp-item",
+      el("div", "top",
+        el("span", "name", `${r.post || "--:--"} · ${r.city} ${r.no}. koşu`),
+        confirmed
+          ? el("span", "tag-star", "CANLI DEĞER")
+          : el("span", "tag-star early", "SABAH ADAYI · 7 dk kala teyit")
+      ),
+      el("div", "opp-horse",
+        badge(h),
+        el("span", "name", h.name || `${h.n} numara`),
+        el("span", "tag-star", `×${v.ratio}`),
+        el("span", "badge accent", `Model %${Math.round(v.p * 100)}`),
+        el("span", "badge", `AGF %${Math.round(v.agfPct)}`),
+        h.g != null ? el("span", "badge", `G ${money.format(h.g)}`) : null
+      ),
+      closed
+        ? el("div", "opp-actions",
+            res.length
+              ? el("span", hitPlase ? "res win" : "res lose", hitWin ? "✓ 1. geldi (Ganyan + Plase)" : hitPlase ? "✓ İlk 2’de (Plase tuttu)" : `✗ Sonuç: ${res.join(" - ")}`)
+              : el("span", "soft", "Gişe kapalı")
+          )
+        : el("div", "opp-actions",
+            btn("Plase Oyna →", "btn sm primary", () => transferValueOppToBuilder(r, h, "PLASE"), {
+              title: "Dengeli Derya yaklaşımı: ilk 2’ye girerse tutar",
+            }),
+            btn("Ganyan →", "btn sm", () => transferValueOppToBuilder(r, h, "GANYAN"))
+          )
+    );
+  });
+  return el("section", "card opp-strip", head, el("div", "opp-grid", ...items));
 }
 
 // ---------------------------------------------------------------- otomatik altılı / çoklu kuponlar
@@ -1770,6 +1861,7 @@ function renderBuilderTab() {
       const sortedRunners = sortRunnersList(runners, builder.sortBy);
       const pills = sortedRunners.map((h) => {
         const active = selSet.has(h.n);
+        const val = runnerValueInfo(h, runners);
         const pct = h.p != null ? `M%${Math.round(h.p * 100)}` : (h.agf != null ? `A%${Math.round(h.agf)}` : "");
         return btn(
           [
@@ -1777,10 +1869,11 @@ function renderBuilderTab() {
             h.name ? el("span", "", shortName(h.name)) : null,
             pct ? el("span", "hp", pct) : null,
             h.g != null ? el("span", "hg", money.format(h.g)) : null,
+            val ? el("span", "hv", `×${val.ratio}`) : null,
           ],
           "hbtn",
           () => toggleDraftHorse(dIdx, legIdx, h.n),
-          { "aria-pressed": active, disabled: h.out, title: runnerTooltip(h) }
+          { "aria-pressed": active, disabled: h.out, title: runnerTooltip(h, val) }
         );
       });
       const countLabel = lk?.kind === "banko" ? "Banko" : lk?.kind === "hepsi" ? `Hepsi (${selSet.size})` : `${selSet.size} at`;
@@ -1826,7 +1919,7 @@ function renderBuilderTab() {
           el("b", "", `${money.format(draft.cost)} TL`),
           el("span", "", `Tahmini tutma: ${probTxt}`)
         ),
-        el("div", "hint-line", "M%: model ihtimali · A%: halk (AGF) · Tek / Hepsi seçince kalan bütçe diğer ayaklara otomatik dağıtılır."),
+        el("div", "hint-line", "M%: model ihtimali · A%: halk (AGF) · ×1.5+ sarı rozet: piyasanın gözden kaçırdığı sürpriz/değer adayı · Tek / Hepsi seçince kalan bütçe otomatik dağıtılır."),
         ...legEls,
         el("div", "draft-footer",
           el("div", "field", el("label", "", "Not / etiket"), noteInput),
@@ -1968,11 +2061,13 @@ function renderSingleBuilder(wallet) {
 
   const orderedPickMode = builder.singleBet === "SIRALI İKİLİ" || builder.singleBet === "SIRALI ÜÇLÜ";
   const mkHorseGrid = (raceObj, selArr) => {
-    const sortedRunners = sortRunnersList(raceObj.runners || [], builder.sortBy);
+    const runners = raceObj.runners || [];
+    const sortedRunners = sortRunnersList(runners, builder.sortBy);
     return el("div", "horse-grid",
       ...sortedRunners.map((h) => {
         const idx = selArr.indexOf(h.n);
         const active = idx >= 0;
+        const val = runnerValueInfo(h, runners);
         const pct = h.p != null ? `M%${Math.round(h.p * 100)}` : (h.agf != null ? `A%${Math.round(h.agf)}` : "");
         return btn(
           [
@@ -1980,6 +2075,7 @@ function renderSingleBuilder(wallet) {
             h.name ? el("span", "", shortName(h.name)) : null,
             pct ? el("span", "hp", pct) : null,
             h.g != null ? el("span", "hg", money.format(h.g)) : null,
+            val ? el("span", "hv", `×${val.ratio}`) : null,
           ],
           "hbtn",
           () => {
@@ -1987,18 +2083,24 @@ function renderSingleBuilder(wallet) {
             else selArr.push(h.n);
             draw();
           },
-          { "aria-pressed": active, disabled: h.out, title: runnerTooltip(h) }
+          { "aria-pressed": active, disabled: h.out, title: runnerTooltip(h, val) }
         );
       })
     );
   };
 
   const helpText =
-    builder.singleBet === "SIRALI İKİLİ" ? "1. ve 2. sırayla iki at seçin."
+    builder.singleBet === "PLASE" ? "Plase (ilk 2): en sık tutan ve kasayı en dengeli koruyan seçenek · ×1.5+ sarı rozet değer adayıdır."
+    : builder.singleBet === "SIRALI İKİLİ" ? "1. ve 2. sırayla iki at seçin."
     : builder.singleBet === "SIRALI ÜÇLÜ" ? "1., 2. ve 3. sırayla tam 3 at seçin (tek kombinasyon)."
     : builder.singleBet === "ÜÇLÜ BAHİS" ? "3 at seçin (6 sıra kombine edilir)."
     : builder.singleBet === "ÇİFTE" ? "Art arda iki koşudan en az birer at seçin."
-    : "Oynamak istediğiniz atlara dokunun (M%: model · A%: AGF · yeşil sayı: canlı ganyan).";
+    : "Oynamak istediğiniz atlara dokunun (M%: model · A%: AGF · sarı ×1.5+: değer adayı · yeşil: canlı ganyan).";
+
+  const topValHit = (r.runners || [])
+    .map((h) => ({ h, v: runnerValueInfo(h, r.runners) }))
+    .filter((x) => x.v)
+    .sort((a, b) => b.v.ratio - a.v.ratio)[0] || null;
 
   const rightBody = [
     el("div", "top",
@@ -2009,6 +2111,17 @@ function renderSingleBuilder(wallet) {
       )
     ),
     el("p", "soft", helpText),
+    topValHit && !raceClosed && builder.singleBet !== "ÇİFTE"
+      ? el("div", "row",
+          el("span", "tag-star", `DEĞER ×${topValHit.v.ratio}`),
+          btn(`#${topValHit.h.n} ${shortName(topValHit.h.name || "")} · Plase Seç`, "mini-pill", () => {
+            builder.singleBet = "PLASE";
+            builder.singleSelected = [Number(topValHit.h.n)];
+            builder.singleNote = `Değer fırsatı (×${topValHit.v.ratio}) · Plase`;
+            draw();
+          })
+        )
+      : null,
   ];
 
   if (builder.singleBet === "ÇİFTE") {
@@ -2827,8 +2940,29 @@ function draw() {
 
   const content = el("div", "section-wrap");
   if (tab === "races") {
-    const cards = (data.races || []).map(raceCard);
-    content.append(cards.length ? el("div", "grid-2", ...cards) : el("div", "card coupon soft", "Henüz koşu yok."));
+    const allRaces = data.races || [];
+    const opps = collectValueOpportunities(allRaces);
+    const oppMap = new Map(opps.map((o) => [o.race.id, o]));
+    content.append(renderValueShowcase(opps));
+    if (allRaces.length) {
+      content.append(
+        el("div", "races-toolbar",
+          el("div", "pill-row",
+            btn(`Tüm Koşular (${allRaces.length})`, "pill", () => { racesFilter = "all"; draw(); }, { "aria-pressed": racesFilter === "all" }),
+            btn(`Sadece Değer Fırsatları (${opps.length})`, "pill", () => { racesFilter = "value"; draw(); }, { "aria-pressed": racesFilter === "value" })
+          )
+        )
+      );
+    }
+    const visible = racesFilter === "value"
+      ? allRaces.filter((r) => r.star || oppMap.has(r.id))
+      : allRaces;
+    const cards = visible.map((r) => raceCard(r, oppMap));
+    content.append(
+      cards.length
+        ? el("div", "grid-2", ...cards)
+        : el("div", "card coupon soft", racesFilter === "value" ? "Şu an değer fırsatı çıkan koşu yok." : "Henüz koşu yok.")
+    );
   } else if (tab === "altili") {
     const cards = (data.altili || []).map((c) => couponCard(c, `Altılı (${c.cost} TL)`, true));
     (data.late || [])

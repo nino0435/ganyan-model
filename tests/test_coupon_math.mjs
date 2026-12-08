@@ -4,11 +4,13 @@ import {
   allocateCoupon,
   buildPersonalKarne,
   checkCouponAffordability,
+  collectValueOpportunities,
   computeHitProb,
   computeWalletStatus,
   evaluateSavedCoupon,
   generateCouponPlan,
   isCouponClosed,
+  runnerValueInfo,
 } from "../site/coupon_math.js";
 
 function sampleLegs() {
@@ -262,5 +264,55 @@ test("computeWalletStatus & checkCouponAffordability enforce balance and daily/w
   assert.equal(wUnl.balance, null);
   assert.equal(checkCouponAffordability(wUnl, 50).ok, true);
   assert.equal(checkCouponAffordability(wUnl, 60).ok, false);
+});
+
+test("runnerValueInfo ve collectValueOpportunities: değer eşiği, koşmayan dışlama ve canlı önceliği", () => {
+  const runners = [
+    { n: 1, name: "FAVORİ", p: 0.40, agf: 45, out: false },     // ratio 0.89 -> değil
+    { n: 2, name: "DEĞER", p: 0.18, agf: 10, out: false },      // ratio 1.80 -> DEĞER
+    { n: 3, name: "KOŞMAZ", p: 0.25, agf: 5, out: true },       // out -> değil
+    { n: 4, name: "DÜŞÜK_P", p: 0.06, agf: 2, out: false },     // p < 0.08 -> değil
+    { n: 5, name: "DİĞER", p: 0.36, agf: 43, out: false },
+  ];
+  assert.equal(runnerValueInfo(runners[0], runners), null);
+  assert.equal(runnerValueInfo(runners[2], runners), null);
+  assert.equal(runnerValueInfo(runners[3], runners), null);
+  const v = runnerValueInfo(runners[1], runners);
+  assert.ok(v);
+  assert.equal(v.ratio, 1.8);
+
+  const races = [
+    {
+      id: "2026-12-08_Adana_1", city: "Adana", no: 1, post: "14:00", live: [],
+      runners: [
+        { n: 1, name: "SABAH_ADAY", p: 0.20, agf: 10, out: false }, // 2.0x sabah
+        { n: 2, name: "FAV", p: 0.80, agf: 90, out: false },
+      ],
+    },
+    {
+      id: "2026-12-08_Adana_2", city: "Adana", no: 2, post: "14:30",
+      live: [{ persona: "Değerci Deniz", type: "GANYAN" }],
+      runners: [
+        { n: 4, name: "CANLI_ADAY", p: 0.16, agf: 10, out: false }, // 1.6x canlı
+        { n: 1, name: "FAV", p: 0.84, agf: 90, out: false },
+      ],
+    },
+    {
+      id: "2026-12-08_Adana_3", city: "Adana", no: 3, post: "15:00", live: [],
+      runners: [
+        { n: 1, p: 0.50, agf: 50, out: false },
+        { n: 2, p: 0.50, agf: 50, out: false },
+      ],
+    },
+  ];
+  const opps = collectValueOpportunities(races);
+  assert.equal(opps.length, 2);
+  // Canlı teyitli olan sabah adayından önce gelir
+  assert.equal(opps[0].race.id, "2026-12-08_Adana_2");
+  assert.equal(opps[0].confirmed, true);
+  assert.equal(opps[0].runner.n, 4);
+  assert.equal(opps[1].race.id, "2026-12-08_Adana_1");
+  assert.equal(opps[1].confirmed, false);
+  assert.equal(opps[1].runner.n, 1);
 });
 
