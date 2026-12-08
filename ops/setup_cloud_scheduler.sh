@@ -8,7 +8,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 PROJECT="${GCP_PROJECT:-ganyan-zamanlayici-2563}"  # ganyan'a ayrılmış GCP projesi (derspilot'tan bağımsız)
 LOCATION="${GCP_LOCATION:-europe-west1}"
-REPO="nino0435/ganyan-model"
+REPO="nino0435/ts-eval-26"
 
 if [ "${1:-}" = "--delete" ]; then
   for name in ganyan-tahmin-saatlik ganyan-tahmin-bucuk ganyan-aksam ganyan-v6-sabah ganyan-v6-ogle ganyan-v6-aksam ganyan-tahmin-topla canli-oran-sabah canli-oran-ogle; do

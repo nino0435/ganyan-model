@@ -1,10 +1,7 @@
 name: Kupon sayfası
 
-# site/ klasörünü GitHub Pages'e yayınlar. Veri sayfanın içinde değildir: tarayıcı actions-state dalındaki KUPON.json'u okur.
+# GitHub Pages kapatıldı; site yalnız Firebase Hosting üzerinden yayınlanır.
 on:
-  push:
-    branches: [main]
-    paths: ["site/**", ".github/workflows/sayfa.yml"]
   workflow_dispatch:
 
 permissions:
