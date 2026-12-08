@@ -1,0 +1,1241 @@
+import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+import {
+  getAuth,
+  onAuthStateChanged,
+  signInWithEmailAndPassword,
+  signOut,
+} from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+import {
+  addDoc,
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getFirestore,
+  limit,
+  onSnapshot,
+  orderBy,
+  query,
+  serverTimestamp,
+} from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+import {
+  buildPersonalKarne,
+  computeHitProb,
+  evaluateSavedCoupon,
+  generateCouponPlan,
+  strategyLabel,
+} from "./coupon_math.js";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyDulIBhI3sQvuTwo_XGVcfLhn1cxbKZ30Y",
+  authDomain: "ganyan-kupon.firebaseapp.com",
+  projectId: "ganyan-kupon",
+  storageBucket: "ganyan-kupon.firebasestorage.app",
+  messagingSenderId: "944390036543",
+  appId: "1:944390036543:web:c067fc73c3a57283562c8a",
+};
+
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+
+const REFRESH_MS = 90000;
+const money = new Intl.NumberFormat("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const whole = new Intl.NumberFormat("tr-TR", { maximumFractionDigits: 0 });
+const signed = (n) => `${Math.round(n) > 0 ? "+" : ""}${whole.format(Math.round(n))} TL`;
+
+let currentUser = null;
+let currentMember = null;
+let data = null;
+let tab = "races";
+let lastFetch = 0;
+let drawnKey = "";
+let failed = false;
+let unsubCoupons = null;
+let refreshTimer = null;
+let tickTimer = null;
+let savedCoupons = [];
+let dayResults = {};
+let savedDateFilter = "all";
+let toastMsg = "";
+let toastTimer = null;
+let pendingDeleteId = null;
+
+const openRaces = new Set();
+
+const builder = {
+  mode: "multi",          // "multi" | "single"
+  poolId: "",
+  budgetTl: 200,
+  unitTl: 1.25,
+  strategy: "model",      // "model" | "surpriz" | "agf"
+  planMode: "single",     // "single" | "multi2" | "multi3" | "tiers"
+  drafts: [],
+  savingIdx: null,
+  singleRaceId: "",
+  singleBet: "GANYAN",
+  singleStake: 50,
+  singleSelected: [],
+  singleNote: "",
+};
+
+// ---------------------------------------------------------------- tema & boyut
+const dark = matchMedia("(prefers-color-scheme: dark)");
+const themeBtn = document.getElementById("tema");
+const isDark = () => (document.documentElement.dataset.theme || (dark.matches ? "dark" : "light")) === "dark";
+const themeIcon = () => {
+  themeBtn.textContent = isDark() ? "☀️" : "🌙";
+  document.querySelector("meta[name=theme-color]").content = isDark() ? "#0d110f" : "#ecebe5";
+};
+themeBtn.addEventListener("click", () => {
+  const t = isDark() ? "light" : "dark";
+  document.documentElement.dataset.theme = t;
+  try { localStorage.setItem("tema", t); } catch {}
+  themeIcon();
+});
+dark.addEventListener("change", themeIcon);
+themeIcon();
+
+const sizeBtn = document.getElementById("boyut");
+const sizeState = () => sizeBtn.setAttribute("aria-pressed", String(document.documentElement.dataset.size === "big"));
+sizeBtn.addEventListener("click", () => {
+  const b = document.documentElement.dataset.size === "big" ? "" : "big";
+  document.documentElement.dataset.size = b;
+  try { localStorage.setItem("boyut", b); } catch {}
+  sizeState();
+});
+sizeState();
+
+// ---------------------------------------------------------------- yardımcılar
+const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Istanbul" }).format(new Date());
+const trDate = (d) => (d ? String(d).split("-").reverse().join(".") : "");
+const startMs = (post) => (post && data?.date ? Date.parse(`${data.date}T${post}:00+03:00`) : NaN);
+const raceName = (r) => `${r.city} ${r.no}. koşu`;
+
+function left(ms) {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(s / 3600);
+  const mmss = `${String(Math.floor(s / 60) % 60).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+  return h ? `${h}:${mmss}` : mmss;
+}
+
+function el(tag, cls, ...kids) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  e.append(...kids.filter((k) => k !== null && k !== undefined && k !== false));
+  return e;
+}
+
+function btn(text, cls, onClick, attrs = {}) {
+  const b = el("button", cls, text);
+  b.type = attrs.type || "button";
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "type" || v === undefined || v === null) continue;
+    if (k === "disabled") b.disabled = Boolean(v);
+    else b.setAttribute(k, String(v));
+  }
+  if (onClick) b.addEventListener("click", onClick);
+  return b;
+}
+
+function timer(post, cls) {
+  const e = el("span", cls);
+  e.dataset.post = post || "";
+  return e;
+}
+
+function mark(res, pay) {
+  if (res === "win") return el("span", "res win", pay == null ? "✓" : `✓ ${money.format(pay)} TL`);
+  if (res === "lose") return el("span", "res lose", "✗");
+  if (res === "void") return el("span", "res void", "sayılmadı");
+  return null;
+}
+
+function showToast(msg) {
+  toastMsg = msg;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    toastMsg = "";
+    if (tab === "builder" || tab === "my") draw();
+  }, 3500);
+  draw();
+}
+
+function parsePositiveNum(str, fallback) {
+  const v = Number(String(str || "").replace(",", ".").replace(/[^0-9.]/g, ""));
+  return Number.isFinite(v) && v > 0 ? v : fallback;
+}
+
+function shortName(name) {
+  if (!name) return "";
+  const s = String(name).trim();
+  return s.length > 14 ? `${s.slice(0, 13)}…` : s;
+}
+
+function racesById() {
+  const map = new Map();
+  for (const r of data?.races || []) map.set(r.id, r);
+  return map;
+}
+
+function availablePools() {
+  if (data?.pools?.length) return data.pools;
+  // Eski beslemelerde pools alanı yoksa altili/multi'den türet
+  const out = [];
+  const seen = new Set();
+  const rMap = racesById();
+  for (const c of data?.altili || []) {
+    const key = `${c.city}|altili|${c.start}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const rids = [];
+    for (let n = c.start; n <= c.end; n++) rids.push(`${data.date}_${c.city}_${n}`);
+    if (rids.every((id) => rMap.has(id))) {
+      out.push({
+        id: key, kind: "altili", name: "ALTILI GANYAN", bet_name: "ALTILI",
+        city: c.city, start: c.start, end: c.end, post: c.post, race_ids: rids, unit_tl: 1.25,
+      });
+    }
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- giriş & çıkış
+const authGate = document.getElementById("auth-gate");
+const appEl = document.getElementById("app");
+const statusEl = document.getElementById("status");
+const logoutBtn = document.getElementById("cikis");
+const loginForm = document.getElementById("login-form");
+const emailInput = document.getElementById("login-email");
+const passInput = document.getElementById("login-pass");
+const togglePassBtn = document.getElementById("toggle-pass");
+const loginSubmit = document.getElementById("login-submit");
+const loginError = document.getElementById("login-error");
+
+togglePassBtn.addEventListener("click", () => {
+  const show = passInput.type === "password";
+  passInput.type = show ? "text" : "password";
+  togglePassBtn.setAttribute("aria-pressed", String(show));
+  togglePassBtn.textContent = show ? "Gizle" : "Göster";
+  togglePassBtn.setAttribute("aria-label", show ? "Şifreyi gizle" : "Şifreyi göster");
+});
+
+emailInput.addEventListener("input", () => { loginError.textContent = ""; emailInput.removeAttribute("aria-invalid"); });
+passInput.addEventListener("input", () => { loginError.textContent = ""; passInput.removeAttribute("aria-invalid"); });
+
+loginForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  loginError.textContent = "";
+  const email = emailInput.value.trim();
+  const pass = passInput.value;
+  if (!email || !emailInput.checkValidity()) {
+    emailInput.setAttribute("aria-invalid", "true");
+    loginError.textContent = "Geçerli bir e-posta adresi girin.";
+    emailInput.focus();
+    return;
+  }
+  if (!pass) {
+    passInput.setAttribute("aria-invalid", "true");
+    loginError.textContent = "Şifrenizi girin.";
+    passInput.focus();
+    return;
+  }
+  loginSubmit.disabled = true;
+  loginSubmit.textContent = "Giriş yapılıyor…";
+  try {
+    await signInWithEmailAndPassword(auth, email, pass);
+    passInput.value = "";
+  } catch (err) {
+    const code = err?.code || "";
+    if (code === "auth/invalid-credential" || code === "auth/wrong-password" || code === "auth/user-not-found") {
+      loginError.textContent = "E-posta veya şifre hatalı.";
+    } else if (code === "auth/too-many-requests") {
+      loginError.textContent = "Çok fazla deneme yapıldı. Biraz bekleyip tekrar deneyin.";
+    } else if (code === "auth/user-disabled") {
+      loginError.textContent = "Bu hesap devre dışı bırakılmış.";
+    } else {
+      loginError.textContent = "Giriş yapılamadı. Bağlantınızı kontrol edip tekrar deneyin.";
+    }
+    passInput.focus();
+  } finally {
+    loginSubmit.disabled = false;
+    loginSubmit.textContent = "Giriş Yap";
+  }
+});
+
+logoutBtn.addEventListener("click", async () => {
+  await signOut(auth);
+});
+
+// Native silme onay diyaloğu
+const confirmDialog = document.getElementById("confirm-dialog");
+const confirmDesc = document.getElementById("confirm-desc");
+confirmDialog.addEventListener("close", async () => {
+  const choice = confirmDialog.returnValue;
+  confirmDialog.returnValue = "";
+  const targetId = pendingDeleteId;
+  pendingDeleteId = null;
+  if (choice === "delete" && targetId && currentUser) {
+    try {
+      await deleteDoc(doc(db, "users", currentUser.uid, "coupons", targetId));
+      showToast("Kupon silindi.");
+    } catch {
+      showToast("Kupon silinemedi, tekrar deneyin.");
+    }
+  }
+});
+
+function askDeleteCoupon(coupon) {
+  pendingDeleteId = coupon.id;
+  confirmDesc.textContent = `“${coupon.title}” (${trDate(coupon.date)}, ${money.format(coupon.cost_tl)} TL) kaydını silmek istiyor musunuz?`;
+  confirmDialog.showModal();
+}
+
+// ---------------------------------------------------------------- Firestore veri yükleme
+async function ensureDayResults(dates) {
+  if (!currentUser) return;
+  const need = [...new Set(dates.filter((d) => d && /^\d{4}-\d{2}-\d{2}$/.test(d)))];
+  if (!need.length) return;
+  let changed = false;
+  await Promise.allSettled(
+    need.map(async (d) => {
+      try {
+        const snap = await getDoc(doc(db, "days", d));
+        if (snap.exists() && snap.data().payload_json) {
+          dayResults[d] = JSON.parse(snap.data().payload_json);
+          changed = true;
+        }
+      } catch {}
+    })
+  );
+  if (changed && tab === "my") draw();
+}
+
+async function loadFeed() {
+  if (!currentUser) return;
+  lastFetch = Date.now();
+  try {
+    const snap = await getDoc(doc(db, "feeds", "latest"));
+    if (!snap.exists() || !snap.data().payload_json) {
+      failed = false;
+      statusEl.textContent = `${currentMember?.name || currentUser.email} · Günlük veri henüz yüklenmedi.`;
+      return;
+    }
+    const fresh = JSON.parse(snap.data().payload_json);
+    const prevDate = data?.date;
+    if (!data || fresh.generated_at >= data.generated_at) {
+      data = fresh;
+    }
+    failed = false;
+    if (data?.date) {
+      ensureDayResults([data.date]);
+    }
+    if (prevDate !== data?.date || !builder.poolId) {
+      initBuilderDefaults();
+    }
+    tick(prevDate !== data?.date);
+  } catch {
+    failed = true;
+    if (!data) statusEl.textContent = "Veri okunamadı; tekrar denenecek.";
+    else updateStatusLine();
+  }
+}
+
+function subscribeUserCoupons(uid) {
+  if (unsubCoupons) unsubCoupons();
+  const q = query(collection(db, "users", uid, "coupons"), orderBy("created_at", "desc"), limit(200));
+  unsubCoupons = onSnapshot(
+    q,
+    (snap) => {
+      savedCoupons = snap.docs.map((d) => {
+        const raw = d.data();
+        const ms = raw.created_at?.toMillis ? raw.created_at.toMillis() : null;
+        return { id: d.id, ...raw, created_at_ms: ms };
+      });
+      const missingDates = savedCoupons.map((c) => c.date).filter((d) => d && !dayResults[d]);
+      if (data?.date) missingDates.push(data.date);
+      ensureDayResults(missingDates);
+      if (tab === "my") draw();
+    },
+    () => {}
+  );
+}
+
+function stopSession() {
+  if (unsubCoupons) { unsubCoupons(); unsubCoupons = null; }
+  clearInterval(refreshTimer); refreshTimer = null;
+  clearInterval(tickTimer); tickTimer = null;
+  currentUser = null;
+  currentMember = null;
+  data = null;
+  savedCoupons = [];
+  dayResults = {};
+  drawnKey = "";
+  builder.poolId = "";
+  builder.drafts = [];
+}
+
+onAuthStateChanged(auth, async (user) => {
+  if (!user) {
+    stopSession();
+    appEl.hidden = true;
+    logoutBtn.hidden = true;
+    authGate.hidden = false;
+    statusEl.textContent = "Devam etmek için giriş yapın.";
+    return;
+  }
+  statusEl.textContent = "Üyelik doğrulanıyor…";
+  try {
+    const mSnap = await getDoc(doc(db, "members", user.uid));
+    if (!mSnap.exists() || mSnap.data().active !== true) {
+      await signOut(auth);
+      loginError.textContent = "Bu hesap için erişim yetkisi tanımlı değil.";
+      return;
+    }
+    currentUser = user;
+    currentMember = mSnap.data();
+    authGate.hidden = true;
+    appEl.hidden = false;
+    logoutBtn.hidden = false;
+    subscribeUserCoupons(user.uid);
+    await loadFeed();
+    refreshTimer = setInterval(loadFeed, REFRESH_MS);
+    tickTimer = setInterval(() => tick(false), 1000);
+  } catch {
+    await signOut(auth);
+    loginError.textContent = "Üyelik doğrulanamadı. Tekrar deneyin.";
+  }
+});
+
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && currentUser && Date.now() - lastFetch > 30000) loadFeed();
+});
+
+// ---------------------------------------------------------------- koşu kartları (mevcut otomatik görünüm)
+const agfText = (h) => (h.agf == null ? null : el("span", "soft", `AGF %${Math.round(h.agf)}`));
+const badge = (h) => el("span", h.out ? "no out" : "no", String(h.n));
+
+function horseLines(b) {
+  const picks = b.picks;
+  if (!picks) return [el("div", "horses", el("span", "name", b.desc))];
+  const warn = picks.filter((h) => h.out).map((h) => h.n);
+  const note = warn.length ? el("div", "warnout", `${warn.join(", ")} numara koşmuyor`) : null;
+  if (picks.length === 1) {
+    return [el("div", "horses", badge(picks[0]), el("span", "name", picks[0].name || ""), agfText(picks[0])), note];
+  }
+  const names = picks.map((h) => (h.name ? el("span", h.out ? "out" : "", `${h.n} ${h.name}`) : null)).filter(Boolean);
+  return [
+    el("div", "horses", ...picks.map(badge)),
+    names.length ? el("div", "names", ...names.flatMap((n, i) => (i ? [" · ", n] : [n]))) : null,
+    note,
+  ];
+}
+
+function grouped(list) {
+  const by = new Map();
+  list.forEach((b) => {
+    const key = [b.type || b.desc, (b.picks || []).map((h) => h.n).join("-"), b.res, b.pay].join("|");
+    if (!by.has(key)) by.set(key, { ...b, who: [] });
+    by.get(key).who.push(b.persona);
+  });
+  return [...by.values()].sort((x, y) => y.who.length - x.who.length);
+}
+
+function bets(title, list, cls) {
+  if (!list.length) return [];
+  return [
+    el("div", `group ${cls}`, title),
+    ...grouped(list).map((g) =>
+      el(
+        "div",
+        "bet",
+        el("div", "top", el("span", "type", (g.type || "") + (g.who.length > 1 ? ` · ${g.who.length} kişi` : "")), mark(g.res, g.pay)),
+        ...horseLines(g),
+        el("div", "who", g.who.join(", "))
+      )
+    ),
+  ];
+}
+
+function raceBody(r) {
+  const parts = [
+    ...bets((r.star ? "⭐ " : "") + "CANLI TAVSİYE", r.live, "live"),
+    ...bets("SABAH KUPONU", r.morning, ""),
+  ];
+  if ((r.result || []).length) parts.unshift(el("div", "name", `Sonuç: ${r.result.join(" - ")}`));
+  else if (!r.live.length && startMs(r.post) > Date.now()) {
+    parts.unshift(el("div", "soft", "Canlı tavsiye koşudan yaklaşık 7 dakika önce gelecek."));
+  }
+  if (!parts.length) parts.push(el("div", "soft", "Bu koşu için kayıtlı bahis yok."));
+  if (r.info) parts.unshift(el("div", "soft", r.info));
+  return parts;
+}
+
+function raceChip(r) {
+  if (!(r.result || []).length) return timer(r.post, "chip");
+  const decided = [...r.live, ...r.morning].filter((b) => b.res === "win" || b.res === "lose");
+  const wins = decided.filter((b) => b.res === "win").length;
+  return el("span", wins ? "chip done" : "chip", decided.length ? `${wins}/${decided.length} tuttu` : "bitti");
+}
+
+function raceCard(r) {
+  const d = el(
+    "details",
+    "card",
+    el("summary", "", el("span", "", `${r.star ? "⭐ " : ""}${r.post || "--:--"} · ${raceName(r)}${r.live.length ? " 🔴" : ""}`), raceChip(r)),
+    el("div", "body", ...raceBody(r))
+  );
+  d.dataset.start = r.post || "";
+  d.open = openRaces.has(r.id);
+  d.addEventListener("toggle", () => (d.open ? openRaces.add(r.id) : openRaces.delete(r.id)));
+  return d;
+}
+
+// ---------------------------------------------------------------- otomatik altılı / çoklu kuponlar
+function couponCard(c, title) {
+  const hits = c.hits || [];
+  const grid = el("div", "legs");
+  c.legs.forEach((sel, i) => {
+    const horses = (c.horses || [])[i] || sel.map((n) => ({ n }));
+    const nums = el("b", "", ...horses.flatMap((h, j) => [j ? " - " : "", el("span", h.out ? "out" : "", String(h.n))]));
+    const gone = horses.filter((h) => h.out).map((h) => h.n);
+    const cell = el(
+      "div",
+      "",
+      nums,
+      horses.length === 1 && horses[0].name ? el("span", "soft", ` ${horses[0].name}`) : null,
+      gone.length ? el("div", "warnout", `${gone.join(", ")} numara koşmuyor`) : null
+    );
+    grid.append(
+      el("span", "soft", `${c.start + i}. koşu`),
+      cell,
+      hits[i] == null ? el("span", "") : el("span", hits[i] ? "res win" : "res lose", hits[i] ? "✓" : "✗")
+    );
+  });
+  const decided = hits.filter((h) => h != null);
+  const ok = decided.filter(Boolean).length;
+  const outcome =
+    c.res === "win" ? el("div", "outcome res win", `✓ Tuttu${c.pay != null ? ` · ikramiye ${money.format(c.pay)} TL` : ""}`)
+    : c.res === "lose" ? el("div", "outcome res lose", `✗ Tutmadı · ${ok}/${c.legs.length} ayak tuttu`)
+    : c.res === "void" ? el("div", "outcome soft", "Sayılmadı")
+    : decided.length ? el("div", "outcome soft", `${ok}/${decided.length} ayak tuttu, ${c.legs.length - decided.length} ayak kaldı`)
+    : null;
+  const d = el(
+    "div",
+    "card coupon",
+    el("div", "", el("b", "", c.persona)),
+    el("div", "soft", `${c.city} · ${title} · ilk ayak ${c.post || "--:--"}`),
+    grid,
+    outcome
+  );
+  d.dataset.start = c.post || "";
+  return d;
+}
+
+// ---------------------------------------------------------------- otomatik karne
+const KINDS = [["morning", "KUPONLAR"], ["live", "CANLI TAVSİYELER"]];
+function score(label, s) {
+  const net = Math.round(s.ret - s.stake);
+  return el(
+    "div",
+    "bet",
+    el("div", "top", el("span", "type", label), s.n ? el("span", net > 0 ? "res win" : net < 0 ? "res lose" : "res", signed(net)) : null),
+    s.n ? el("div", "name", `${s.hit}/${s.n} tuttu · isabet %${Math.round((100 * s.hit) / s.n)}`) : null,
+    s.n ? el("div", "who", `Yatan ${whole.format(s.stake)} TL · dönen ${whole.format(s.ret)} TL`) : null,
+    s.best ? el("div", "who", `En büyük vuruş: ${s.best.label}, ${signed(s.best.net)}`) : null,
+    s.wait ? el("div", "who", `${s.wait} bahis sonuç bekliyor`) : null
+  );
+}
+const scoreCard = (title, day) =>
+  el("div", "card coupon", el("b", "", title), ...KINDS.filter(([k]) => day[k]).map(([k, label]) => score(label, day[k])));
+
+function autoScorecard() {
+  const days = data.karne || [];
+  if (!days.length) return [];
+  const total = {};
+  days.forEach((d) =>
+    KINDS.forEach(([k]) => {
+      if (!d[k]) return;
+      total[k] = total[k] || { n: 0, hit: 0, stake: 0, ret: 0 };
+      ["n", "hit", "stake", "ret"].forEach((f) => { total[k][f] += d[k][f]; });
+    })
+  );
+  return [
+    ...(days.length > 1 ? [scoreCard(`Otomatik Sistem Toplam · ${days.length} gün`, total)] : []),
+    ...days.map((d) => scoreCard(trDate(d.date), d)),
+    el("div", "soft", "Otomatik Sanal Bayi karnesidir (kişisel kuponlarınız buraya karışmaz). Tutarlar sanal TL."),
+  ];
+}
+
+// ---------------------------------------------------------------- Kupon Yap (Bütçe & Elle Kurucu)
+function initBuilderDefaults() {
+  const pools = availablePools();
+  if (pools.length) {
+    const chosen = pools.find((p) => p.id === builder.poolId) || pools[0];
+    builder.poolId = chosen.id;
+    builder.unitTl = chosen.unit_tl || 1.25;
+    recalcDrafts();
+  } else {
+    builder.poolId = "";
+    builder.drafts = [];
+  }
+  const races = data?.races || [];
+  if (races.length && !races.some((r) => r.id === builder.singleRaceId)) {
+    builder.singleRaceId = races[0].id;
+    builder.singleSelected = [];
+  }
+}
+
+function currentPool() {
+  return availablePools().find((p) => p.id === builder.poolId) || null;
+}
+
+function poolLegsRunners(pool) {
+  const rMap = racesById();
+  return pool.race_ids.map((rid) => (rMap.get(rid)?.runners || []));
+}
+
+function recalcDrafts() {
+  const pool = currentPool();
+  if (!pool) {
+    builder.drafts = [];
+    return;
+  }
+  const legsRunners = poolLegsRunners(pool);
+  const plan = generateCouponPlan(legsRunners, {
+    mode: builder.planMode,
+    budgetTl: builder.budgetTl,
+    unitTl: builder.unitTl,
+    strategy: builder.strategy,
+  });
+  builder.drafts = plan.map((d, idx) => ({
+    ...d,
+    note: "",
+    customLabel: d.label,
+    isManual: false,
+    key: `${pool.id}_${idx}_${Date.now()}`,
+  }));
+}
+
+function toggleDraftHorse(draftIdx, legIdx, horseNo) {
+  const pool = currentPool();
+  const draft = builder.drafts[draftIdx];
+  if (!pool || !draft) return;
+  const cur = new Set(draft.selected[legIdx] || []);
+  if (cur.has(horseNo)) {
+    if (cur.size <= 1) return; // Her ayakta en az 1 at kalmalı
+    cur.delete(horseNo);
+  } else {
+    cur.add(horseNo);
+  }
+  draft.selected[legIdx] = [...cur].sort((a, b) => a - b);
+  draft.k = draft.selected.map((s) => s.length);
+  draft.combos = draft.k.reduce((a, b) => a * b, 1);
+  draft.cost = Math.round(draft.combos * builder.unitTl * 100) / 100;
+  draft.hitProb = computeHitProb(poolLegsRunners(pool), draft.selected, pool.kind === "p7");
+  draft.strategy = "manual";
+  draft.isManual = true;
+  draw();
+}
+
+async function saveDraftToFirestore(draft, pool) {
+  if (!currentUser || !data || !pool || !draft.selected?.length) return false;
+  const rMap = racesById();
+  const legsMaps = pool.race_ids.map((rid, i) => ({
+    race_id: rid,
+    no: Number(rMap.get(rid)?.no || pool.start + i),
+    horses: (draft.selected[i] || []).map(Number),
+  }));
+  const firstPost = /^([01]\d|2[0-3]):[0-5]\d$/.test(pool.post || "") ? pool.post : "";
+  const title = `${pool.city} ${pool.name} · ${whole.format(Math.round(draft.cost))} TL`.slice(0, 120);
+  const payload = {
+    uid: currentUser.uid,
+    date: String(data.date),
+    kind: pool.kind,
+    title,
+    note: String(draft.note || "").trim().slice(0, 200),
+    city: String(pool.city).slice(0, 40),
+    bet_name: String(pool.bet_name || pool.name).slice(0, 40),
+    strategy: draft.isManual ? "manual" : draft.strategy,
+    first_post: firstPost,
+    race_ids: pool.race_ids.slice(0, 7),
+    legs: legsMaps,
+    combos: Math.max(1, Math.min(100000, Math.round(draft.combos))),
+    unit_tl: Number(builder.unitTl),
+    cost_tl: Math.round(Number(draft.cost) * 100) / 100,
+    hit_prob: draft.hitProb == null ? null : Math.max(0, Math.min(1, Number(draft.hitProb.toFixed(4)))),
+    created_at: serverTimestamp(),
+  };
+  await addDoc(collection(db, "users", currentUser.uid, "coupons"), payload);
+  return true;
+}
+
+async function saveSingleToFirestore() {
+  if (!currentUser || !data) return;
+  const r = racesById().get(builder.singleRaceId);
+  if (!r) return;
+  const needMin = builder.singleBet === "ÜÇLÜ BAHİS" ? 3 : (builder.singleBet === "İKİLİ" || builder.singleBet === "SIRALI İKİLİ") ? 2 : 1;
+  if (builder.singleSelected.length < needMin) {
+    showToast(`${builder.singleBet} için en az ${needMin} at seçin.`);
+    return;
+  }
+  const horses = builder.singleBet === "ÜÇLÜ BAHİS"
+    ? builder.singleSelected.slice(0, 3)
+    : (builder.singleBet === "İKİLİ" || builder.singleBet === "SIRALI İKİLİ")
+      ? builder.singleSelected.slice(0, 2)
+      : builder.singleSelected.slice();
+  const combos = builder.singleBet === "ÜÇLÜ BAHİS" ? 6 : (builder.singleBet === "İKİLİ" || builder.singleBet === "SIRALI İKİLİ") ? 1 : horses.length;
+  const stake = Math.max(1, Math.min(500000, Number(builder.singleStake) || 50));
+  const firstPost = /^([01]\d|2[0-3]):[0-5]\d$/.test(r.post || "") ? r.post : "";
+  const title = `${r.city} ${r.no}. koşu ${builder.singleBet} (${horses.join("-")}) · ${whole.format(Math.round(stake))} TL`.slice(0, 120);
+  const payload = {
+    uid: currentUser.uid,
+    date: String(data.date),
+    kind: "single",
+    title,
+    note: String(builder.singleNote || "").trim().slice(0, 200),
+    city: String(r.city).slice(0, 40),
+    bet_name: builder.singleBet,
+    strategy: "manual",
+    first_post: firstPost,
+    race_ids: [r.id],
+    legs: [{ race_id: r.id, no: Number(r.no), horses: horses.map(Number) }],
+    combos,
+    unit_tl: Math.round((stake / combos) * 100) / 100,
+    cost_tl: Math.round(stake * 100) / 100,
+    hit_prob: null,
+    created_at: serverTimestamp(),
+  };
+  builder.savingIdx = "single";
+  draw();
+  try {
+    await addDoc(collection(db, "users", currentUser.uid, "coupons"), payload);
+    builder.singleSelected = [];
+    builder.singleNote = "";
+    showToast("Tekil kupon Kuponlarım defterine kaydedildi ✓");
+  } catch {
+    showToast("Kayıt sırasında hata oluştu. Tekrar deneyin.");
+  } finally {
+    builder.savingIdx = null;
+    draw();
+  }
+}
+
+function renderBuilderTab() {
+  const parts = [];
+  if (toastMsg) parts.push(el("div", "toast", toastMsg));
+
+  // Mod seçici (Çok Ayaklı / Tekil)
+  const modeCard = el("div", "card coupon",
+    el("div", "row",
+      btn("Altılı & Çoklu Kupon", "pill", () => { builder.mode = "multi"; draw(); }, { "aria-pressed": builder.mode === "multi" }),
+      btn("Tekil Koşu Bahsi", "pill", () => { builder.mode = "single"; draw(); }, { "aria-pressed": builder.mode === "single" })
+    )
+  );
+  parts.push(modeCard);
+
+  if (builder.mode === "single") {
+    parts.push(...renderSingleBuilder());
+    return parts;
+  }
+
+  const pools = availablePools();
+  if (!pools.length) {
+    parts.push(el("div", "card coupon soft", "Bugün için henüz Altılı veya Çoklu havuzu yüklenmedi. Tekil Koşu sekmesinden seçim yapabilirsiniz."));
+    return parts;
+  }
+  const pool = currentPool() || pools[0];
+  const rMap = racesById();
+
+  // Ayar kartı
+  const poolSelect = el("select", "input");
+  poolSelect.id = "b-pool";
+  poolSelect.name = "pool";
+  for (const p of pools) {
+    const opt = el("option", "", `${p.city} · ${p.name} (${p.start}-${p.end}. koşu, ${p.post || "--:--"})`);
+    opt.value = p.id;
+    opt.selected = p.id === pool.id;
+    poolSelect.append(opt);
+  }
+  poolSelect.addEventListener("change", () => {
+    builder.poolId = poolSelect.value;
+    const np = currentPool();
+    if (np) builder.unitTl = np.unit_tl || 1.25;
+    recalcDrafts();
+    draw();
+  });
+
+  const budgetInput = el("input", "input");
+  budgetInput.type = "text";
+  budgetInput.inputMode = "numeric";
+  budgetInput.id = "b-budget";
+  budgetInput.value = String(builder.budgetTl);
+  budgetInput.addEventListener("change", () => {
+    builder.budgetTl = Math.max(10, Math.min(50000, Math.round(parsePositiveNum(budgetInput.value, builder.budgetTl))));
+    recalcDrafts();
+    draw();
+  });
+
+  const unitInput = el("input", "input");
+  unitInput.type = "text";
+  unitInput.inputMode = "decimal";
+  unitInput.id = "b-unit";
+  unitInput.value = String(builder.unitTl);
+  unitInput.addEventListener("change", () => {
+    builder.unitTl = Math.max(0.25, Math.min(100, parsePositiveNum(unitInput.value, builder.unitTl)));
+    recalcDrafts();
+    draw();
+  });
+
+  const settingsCard = el(
+    "div",
+    "card coupon",
+    el("div", "field", (() => { const l = el("label", "", "Oyun / Hipodrom"); l.htmlFor = "b-pool"; return l; })(), poolSelect),
+    el("div", "field",
+      el("label", "", "Kupon sayısı / mod"),
+      el("div", "pill-row",
+        ...[
+          ["single", "1 Kupon"],
+          ["multi2", "2 Farklı Kupon"],
+          ["multi3", "3 Farklı Kupon"],
+          ["tiers", "200 / 300 / 500 Paketi"],
+        ].map(([k, lbl]) =>
+          btn(lbl, "pill", () => { builder.planMode = k; recalcDrafts(); draw(); }, { "aria-pressed": builder.planMode === k })
+        )
+      )
+    ),
+    builder.planMode !== "tiers" ? el("div", "field",
+      el("label", "", builder.planMode === "single" ? "Bütçe (TL)" : "Toplam bütçe (TL — kuponlara bölünür)"),
+      el("div", "pill-row",
+        ...[100, 200, 300, 500, 1000].map((v) =>
+          btn(`${v} TL`, "pill", () => { builder.budgetTl = v; recalcDrafts(); draw(); }, { "aria-pressed": builder.budgetTl === v })
+        )
+      ),
+      el("div", "split-2",
+        el("div", "field", (() => { const l = el("label", "", "Özel tutar (TL)"); l.htmlFor = "b-budget"; return l; })(), budgetInput),
+        el("div", "field", (() => { const l = el("label", "", "Birim bilet (TL)"); l.htmlFor = "b-unit"; return l; })(), unitInput)
+      )
+    ) : el("div", "field", (() => { const l = el("label", "", "Birim bilet (TL)"); l.htmlFor = "b-unit"; return l; })(), unitInput),
+    (builder.planMode === "single" || builder.planMode === "tiers") ? el("div", "field",
+      el("label", "", "Otomatik strateji"),
+      el("div", "pill-row",
+        ...[
+          ["model", "Model V10"],
+          ["surpriz", "Sürpriz / Değer"],
+          ["agf", "AGF (Kalabalık)"],
+        ].map(([k, lbl]) =>
+          btn(lbl, "pill", () => { builder.strategy = k; recalcDrafts(); draw(); }, { "aria-pressed": builder.strategy === k })
+        )
+      )
+    ) : null,
+    el("div", "row",
+      btn("Kuponu Yeniden Hesapla", "btn", () => { recalcDrafts(); draw(); }),
+      builder.drafts.length > 1 ? btn(
+        builder.savingIdx === "all" ? "Kaydediliyor…" : `Tümünü Kaydet (${builder.drafts.length} kupon)`,
+        "btn primary",
+        async () => {
+          builder.savingIdx = "all";
+          draw();
+          try {
+            for (const d of builder.drafts) await saveDraftToFirestore(d, pool);
+            showToast(`${builder.drafts.length} kupon Kuponlarım defterine kaydedildi ✓`);
+          } catch {
+            showToast("Kayıt sırasında hata oluştu. Tekrar deneyin.");
+          } finally {
+            builder.savingIdx = null;
+            draw();
+          }
+        },
+        { disabled: builder.savingIdx !== null }
+      ) : null
+    )
+  );
+  parts.push(settingsCard);
+
+  if (builder.drafts.some((d) => d.fallbackAgf)) {
+    parts.push(el("div", "banner", "Bazı ayaklarda V10 sabah tahmini henüz oluşmadığı için geçici olarak AGF payları kullanılıyor."));
+  }
+
+  // Taslak kupon kartları (her biri elle düzenlenebilir)
+  builder.drafts.forEach((draft, dIdx) => {
+    const kExpr = (draft.k || []).join("×");
+    const probTxt = draft.hitProb != null ? `%${(draft.hitProb * 100).toFixed(1)}` : "—";
+    const noteInput = el("input", "input");
+    noteInput.type = "text";
+    noteInput.maxLength = 200;
+    noteInput.placeholder = "İsteğe bağlı not (ör. Ana kupon, kendi eklemem)";
+    noteInput.value = draft.note || "";
+    noteInput.addEventListener("input", () => { draft.note = noteInput.value; });
+
+    const legEls = pool.race_ids.map((rid, legIdx) => {
+      const r = rMap.get(rid);
+      const runners = r?.runners || [];
+      const selSet = new Set(draft.selected[legIdx] || []);
+      const sortedRunners = [...runners].sort((a, b) => (b.p ?? b.agf ?? 0) - (a.p ?? a.agf ?? 0) || a.n - b.n);
+      const pills = sortedRunners.map((h) => {
+        const active = selSet.has(h.n);
+        const pct = h.p != null ? `M%${Math.round(h.p * 100)}` : (h.agf != null ? `A%${Math.round(h.agf)}` : "");
+        const b = btn("", "hbtn", () => toggleDraftHorse(dIdx, legIdx, h.n), {
+          "aria-pressed": active,
+          disabled: h.out,
+        });
+        b.append(
+          el("span", "hn", String(h.n)),
+          h.name ? el("span", "", shortName(h.name)) : null,
+          pct ? el("span", "hp", pct) : null
+        );
+        return b;
+      });
+      return el(
+        "div",
+        "leg-box",
+        el("div", "leg-head",
+          el("b", "", `${r?.no || pool.start + legIdx}. koşu · ${r?.post || "--:--"}`),
+          el("span", "soft", `${selSet.size} at seçili · dokunarak ekle/çıkar`)
+        ),
+        el("div", "horse-grid", ...pills)
+      );
+    });
+
+    const card = el(
+      "div",
+      "card coupon",
+      el("div", "top",
+        el("b", "", draft.customLabel || `${pool.city} ${pool.name}`),
+        el("span", "badge", strategyLabel(draft.isManual ? "manual" : draft.strategy))
+      ),
+      el("div", "summary-bar",
+        el("span", "", `${kExpr} = ${whole.format(draft.combos)} komb.`),
+        el("b", "", `${money.format(draft.cost)} TL`),
+        el("span", "", `Tahmini tutma: ${probTxt}`)
+      ),
+      ...legEls,
+      el("div", "field", el("label", "", "Not / etiket"), noteInput),
+      el("div", "row",
+        btn(
+          builder.savingIdx === dIdx ? "Kaydediliyor…" : "Bu Kuponu Kaydet",
+          "btn primary",
+          async () => {
+            builder.savingIdx = dIdx;
+            draw();
+            try {
+              await saveDraftToFirestore(draft, pool);
+              showToast(`Kaydedildi ✓ (${money.format(draft.cost)} TL)`);
+            } catch {
+              showToast("Kayıt sırasında hata oluştu. Tekrar deneyin.");
+            } finally {
+              builder.savingIdx = null;
+              draw();
+            }
+          },
+          { disabled: builder.savingIdx !== null || draft.combos < 1 }
+        ),
+        draft.isManual ? btn("Otomatiğe Dön", "btn sm", () => { recalcDrafts(); draw(); }) : null
+      )
+    );
+    parts.push(card);
+  });
+
+  return parts;
+}
+
+function renderSingleBuilder() {
+  const races = data?.races || [];
+  if (!races.length) return [el("div", "card coupon soft", "Bugün için koşu bulunamadı.")];
+  const r = racesById().get(builder.singleRaceId) || races[0];
+  builder.singleRaceId = r.id;
+
+  const raceSel = el("select", "input");
+  for (const item of races) {
+    const opt = el("option", "", `${item.post || "--:--"} · ${item.city} ${item.no}. koşu`);
+    opt.value = item.id;
+    opt.selected = item.id === r.id;
+    raceSel.append(opt);
+  }
+  raceSel.addEventListener("change", () => {
+    builder.singleRaceId = raceSel.value;
+    builder.singleSelected = [];
+    draw();
+  });
+
+  const stakeInput = el("input", "input");
+  stakeInput.type = "text";
+  stakeInput.inputMode = "numeric";
+  stakeInput.value = String(builder.singleStake);
+  stakeInput.addEventListener("input", () => {
+    builder.singleStake = parsePositiveNum(stakeInput.value, builder.singleStake);
+  });
+
+  const noteInput = el("input", "input");
+  noteInput.type = "text";
+  noteInput.maxLength = 200;
+  noteInput.placeholder = "Not (isteğe bağlı)";
+  noteInput.value = builder.singleNote;
+  noteInput.addEventListener("input", () => { builder.singleNote = noteInput.value; });
+
+  const sortedRunners = [...(r.runners || [])].sort((a, b) => (b.p ?? b.agf ?? 0) - (a.p ?? a.agf ?? 0) || a.n - b.n);
+  const horseBtns = sortedRunners.map((h) => {
+    const idx = builder.singleSelected.indexOf(h.n);
+    const active = idx >= 0;
+    const pct = h.p != null ? `M%${Math.round(h.p * 100)}` : (h.agf != null ? `A%${Math.round(h.agf)}` : "");
+    const b = btn("", "hbtn", () => {
+      if (active) builder.singleSelected.splice(idx, 1);
+      else builder.singleSelected.push(h.n);
+      draw();
+    }, { "aria-pressed": active, disabled: h.out });
+    b.append(
+      el("span", "hn", active && (builder.singleBet === "SIRALI İKİLİ" || builder.singleBet === "ÜÇLÜ BAHİS") ? `${idx + 1}. #${h.n}` : String(h.n)),
+      h.name ? el("span", "", shortName(h.name)) : null,
+      pct ? el("span", "hp", pct) : null
+    );
+    return b;
+  });
+
+  const card = el(
+    "div",
+    "card coupon",
+    el("div", "field", el("label", "", "Koşu"), raceSel),
+    el("div", "field",
+      el("label", "", "Bahis türü"),
+      el("div", "pill-row",
+        ...["GANYAN", "PLASE", "İKİLİ", "SIRALI İKİLİ", "ÜÇLÜ BAHİS"].map((bt) =>
+          btn(bt, "pill", () => { builder.singleBet = bt; builder.singleSelected = []; draw(); }, { "aria-pressed": builder.singleBet === bt })
+        )
+      )
+    ),
+    el("div", "field",
+      el("label", "", "Toplam bahis tutarı (TL)"),
+      el("div", "pill-row",
+        ...[50, 100, 200, 500].map((v) =>
+          btn(`${v} TL`, "pill", () => { builder.singleStake = v; draw(); }, { "aria-pressed": builder.singleStake === v })
+        )
+      ),
+      stakeInput
+    ),
+    el("div", "leg-box",
+      el("div", "leg-head",
+        el("b", "", `At seç (${builder.singleSelected.length} seçili)`),
+        el("span", "soft", builder.singleBet === "SIRALI İKİLİ" ? "1. ve 2. sırayla seç" : builder.singleBet === "ÜÇLÜ BAHİS" ? "3 at seç (6 sıra)" : "Dokunarak seç")
+      ),
+      el("div", "horse-grid", ...horseBtns)
+    ),
+    el("div", "field", el("label", "", "Not"), noteInput),
+    btn(
+      builder.savingIdx === "single" ? "Kaydediliyor…" : "Tekil Bahsi Kaydet",
+      "btn primary",
+      saveSingleToFirestore,
+      { disabled: builder.savingIdx !== null }
+    )
+  );
+  return [card];
+}
+
+// ---------------------------------------------------------------- Kuponlarım + Kişisel Karne
+function renderMyCouponsTab() {
+  const parts = [];
+  if (toastMsg) parts.push(el("div", "toast", toastMsg));
+
+  if (!savedCoupons.length) {
+    parts.push(
+      el("div", "card coupon",
+        el("h2", "", "Kayıtlı kuponunuz yok"),
+        el("p", "soft", "“Kupon Yap” sekmesinden 200 / 300 / 500 TL veya istediğiniz bütçeyle otomatik ya da elle kupon oluşturup kaydedebilirsiniz. Koşular bitince sonuçlar otomatik işlenir."),
+        btn("Kupon Yap’a Git", "btn primary", () => { tab = "builder"; draw(); })
+      )
+    );
+    return parts;
+  }
+
+  // Kişisel Karne (otomatik sistemden tamamen ayrı)
+  const pk = buildPersonalKarne(savedCoupons, dayResults);
+  const t = pk.total;
+  const karneCard = el(
+    "div",
+    "card coupon",
+    el("div", "top",
+      el("b", "", "Kişisel Karnem"),
+      t.n ? el("span", t.net > 0 ? "res win" : t.net < 0 ? "res lose" : "res", signed(t.net)) : el("span", "soft", "sonuç bekleniyor")
+    ),
+    t.n ? el("div", "name", `${t.hit}/${t.n} kupon tuttu · isabet %${Math.round((100 * t.hit) / t.n)}`) : null,
+    t.n ? el("div", "who", `Yatan ${money.format(t.stake)} TL · dönen ${money.format(t.ret)} TL`) : null,
+    t.wait ? el("div", "who", `${t.wait} kayıtlı kupon sonuç bekliyor`) : null
+  );
+  if (pk.days.length > 1) {
+    for (const d of pk.days.slice(0, 7)) {
+      if (!d.n && !d.wait) continue;
+      karneCard.append(
+        el("div", "bet",
+          el("div", "top",
+            el("span", "type", trDate(d.date)),
+            d.n ? el("span", d.net > 0 ? "res win" : d.net < 0 ? "res lose" : "res", signed(d.net)) : el("span", "soft", `${d.wait} bekliyor`)
+          ),
+          d.n ? el("div", "who", `${d.hit}/${d.n} tuttu · yatan ${whole.format(d.stake)} TL · dönen ${whole.format(d.ret)} TL`) : null
+        )
+      );
+    }
+  }
+  parts.push(karneCard);
+
+  // Tarih filtresi
+  const dates = [...new Set(savedCoupons.map((c) => c.date))].sort((a, b) => b.localeCompare(a));
+  if (dates.length > 1) {
+    parts.push(
+      el("div", "pill-row",
+        btn(`Tümü (${savedCoupons.length})`, "pill", () => { savedDateFilter = "all"; draw(); }, { "aria-pressed": savedDateFilter === "all" }),
+        ...dates.slice(0, 6).map((d) =>
+          btn(trDate(d), "pill", () => { savedDateFilter = d; draw(); }, { "aria-pressed": savedDateFilter === d })
+        )
+      )
+    );
+  }
+
+  const shown = savedDateFilter === "all" ? savedCoupons : savedCoupons.filter((c) => c.date === savedDateFilter);
+  for (const c of shown) {
+    const ev = evaluateSavedCoupon(c, dayResults[c.date]);
+    const savedTime = c.created_at_ms
+      ? new Intl.DateTimeFormat("tr-TR", { timeZone: "Europe/Istanbul", hour: "2-digit", minute: "2-digit" }).format(new Date(c.created_at_ms))
+      : "";
+    const grid = el("div", "legs");
+    (c.legs || []).forEach((leg, i) => {
+      const hRes = ev.hits[i];
+      grid.append(
+        el("span", "soft", `${leg.no}. koşu`),
+        el("b", "", (leg.horses || []).join(" - ")),
+        hRes == null ? el("span", "") : el("span", hRes ? "res win" : "res lose", hRes ? "✓" : "✗")
+      );
+    });
+    const decided = ev.hits.filter((h) => h != null);
+    const ok = decided.filter(Boolean).length;
+    const outcome =
+      ev.status === "win" ? el("div", "outcome res win", `✓ Tuttu · ikramiye ${money.format(ev.payout)} TL (${signed(ev.net)})`)
+      : ev.status === "lose" ? el("div", "outcome res lose", `✗ Tutmadı · ${ok}/${c.legs.length} ayak tuttu`)
+      : ev.status === "void" ? el("div", "outcome soft", "Sayılmadı / iptal")
+      : decided.length ? el("div", "outcome soft", `${ok}/${decided.length} ayak tuttu, ${c.legs.length - decided.length} ayak kaldı`)
+      : el("div", "outcome soft", "Sonuç bekleniyor");
+
+    parts.push(
+      el("div", "card coupon",
+        el("div", "top",
+          el("div", "",
+            el("b", "", c.title),
+            " ",
+            el("span", "badge", strategyLabel(c.strategy)),
+            ev.late ? " " : null,
+            ev.late ? el("span", "badge warn", "geç kayıt") : null
+          ),
+          btn("Sil", "btn sm danger", () => askDeleteCoupon(c))
+        ),
+        el("div", "soft",
+          `${trDate(c.date)} · ${c.city} · ${whole.format(c.combos)} komb. · ${money.format(c.cost_tl)} TL` +
+          (savedTime ? ` · kayıt ${savedTime}` : "")
+        ),
+        c.note ? el("div", "who", `Not: ${c.note}`) : null,
+        grid,
+        outcome
+      )
+    );
+  }
+  return parts;
+}
+
+// ---------------------------------------------------------------- ana çizim & zamanlayıcı
+const nextRace = () => (data?.races || []).find((r) => startMs(r.post) > Date.now());
+
+function updateStatusLine() {
+  const who = currentMember?.name || currentUser?.email || "";
+  if (!data) {
+    statusEl.textContent = who ? `${who} · Yükleniyor…` : "Yükleniyor…";
+    return;
+  }
+  statusEl.textContent =
+    `${who} · ${trDate(data.date)} · güncelleme ${(data.generated_at || "").slice(11, 16)}` +
+    (failed ? " · bağlantı sorunu, tekrar denenecek" : "");
+}
+
+function draw() {
+  if (!currentUser) return;
+  appEl.replaceChildren();
+  if (!data) {
+    appEl.append(el("div", "card coupon soft", "Günün verisi yükleniyor…"));
+    return;
+  }
+
+  if (tab !== "builder" && tab !== "my") {
+    if (data.date !== today()) {
+      appEl.append(el("div", "banner", `Bugünün kuponları henüz hazır değil (genellikle 10:40 civarında gelir). Aşağıda ${trDate(data.date)} günü ve sonuçları var.`));
+    } else {
+      const ready = (data.altili || []).length || (data.multi || []).length || (data.races || []).some((r) => (r.morning || []).length);
+      if (!ready && Date.now() < Date.parse(`${data.date}T12:00:00+03:00`)) {
+        appEl.append(el("div", "banner", "Sabah kuponları hazırlanıyor, genellikle 10:40 civarında gelir."));
+      }
+      const next = nextRace();
+      if (next) {
+        appEl.append(el("section", "card hero",
+          el("div", "soft", `Sıradaki koşu · ${next.post} · ${raceName(next)}`),
+          timer(next.post, "count"),
+          ...raceBody(next)
+        ));
+      } else {
+        appEl.append(el("div", "banner", "Bugün başlayacak koşu kalmadı."));
+      }
+    }
+  }
+
+  const nav = el("nav");
+  const tabs = [
+    ["races", "Koşular"],
+    ["altili", "Altılı"],
+    ["multi", "Çoklu"],
+    ["builder", "Kupon Yap"],
+    ["my", savedCoupons.length ? `Kuponlarım (${savedCoupons.length})` : "Kuponlarım"],
+    ["karne", "Karne"],
+  ];
+  for (const [key, label] of tabs) {
+    const b = btn(label, "", () => { tab = key; draw(); updateTimers(); }, { "aria-selected": tab === key });
+    nav.append(b);
+  }
+  appEl.append(nav);
+
+  let list = [];
+  if (tab === "races") list = (data.races || []).map(raceCard);
+  else if (tab === "altili") list = (data.altili || []).map((c) => couponCard(c, `Altılı (${c.cost} TL)`));
+  else if (tab === "multi") list = (data.multi || []).map((c) => couponCard(c, `${c.name} (${c.combos} komb.)`));
+  else if (tab === "builder") list = renderBuilderTab();
+  else if (tab === "my") list = renderMyCouponsTab();
+  else list = autoScorecard();
+
+  if (tab === "altili" || tab === "multi") {
+    (data.late || [])
+      .filter((c) => startMs(c.post) > Date.now())
+      .forEach((c) => list.push(el("div", "card coupon soft", `${c.city} kuponları ilk koşudan yaklaşık 1 saat önce gelecek (${c.at} civarı).`)));
+  }
+
+  appEl.append(...(list.length ? list : [el("div", "card coupon soft", tab === "karne" ? "Karne henüz hazır değil." : "Henüz kupon yok.")]));
+  updateTimers();
+  updateStatusLine();
+}
+
+function updateTimers() {
+  const now = Date.now();
+  document.querySelectorAll("[data-post]").forEach((e) => {
+    const t = startMs(e.dataset.post);
+    e.textContent = Number.isNaN(t) ? "" : t > now ? left(t - now) : "sonuç bekleniyor";
+  });
+  document.querySelectorAll("[data-start]").forEach((e) => {
+    e.classList.toggle("started", startMs(e.dataset.start) <= now);
+  });
+}
+
+function tick(forceDraw = false) {
+  if (!data || !currentUser) return;
+  const next = data.date === today() ? nextRace() : null;
+  const key = `${data.generated_at}|${today()}|${next ? next.id : ""}`;
+  if (forceDraw || (key !== drawnKey && tab !== "builder")) {
+    drawnKey = key;
+    draw();
+  } else {
+    updateTimers();
+    updateStatusLine();
+  }
+}

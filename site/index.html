@@ -11,25 +11,58 @@
   const b = localStorage.getItem("boyut"); if (b) document.documentElement.dataset.size = b;
 } catch (e) {}</script>
 <style>
-:root{color-scheme:light;--bg:#ecebe5;--card:#f9f8f3;--ink:#1c231e;--soft:#4d5850;--line:#d9d6cb;--chip:#e6e3d8;--accent:#0b6b3d;--on-accent:#f9f8f3;--live:#a52a2a;--lose:#9c3a27;--warn:#f4e7bb}
-:root[data-theme=dark]{color-scheme:dark;--bg:#0d110f;--card:#151b17;--ink:#dbe3de;--soft:#9daba2;--line:#28322c;--chip:#242e28;--accent:#47b97d;--on-accent:#0d110f;--live:#ee7373;--lose:#ea8e78;--warn:#322b14}
-@media (prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#0d110f;--card:#151b17;--ink:#dbe3de;--soft:#9daba2;--line:#28322c;--chip:#242e28;--accent:#47b97d;--on-accent:#0d110f;--live:#ee7373;--lose:#ea8e78;--warn:#322b14}}
+:root{
+  color-scheme:light;
+  --bg:#ecebe5;--card:#f9f8f3;--ink:#1c231e;--soft:#4d5850;--line:#d9d6cb;
+  --chip:#e6e3d8;--accent:#0b6b3d;--on-accent:#f9f8f3;--live:#a52a2a;--lose:#9c3a27;
+  --warn:#f4e7bb;--focus:#0b57d0;--input-bg:#ffffff;
+}
+:root[data-theme=dark]{
+  color-scheme:dark;
+  --bg:#0d110f;--card:#151b17;--ink:#dbe3de;--soft:#9daba2;--line:#28322c;
+  --chip:#242e28;--accent:#47b97d;--on-accent:#0d110f;--live:#ee7373;--lose:#ea8e78;
+  --warn:#322b14;--focus:#8ab4f8;--input-bg:#0f1411;
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme=light]){
+    color-scheme:dark;
+    --bg:#0d110f;--card:#151b17;--ink:#dbe3de;--soft:#9daba2;--line:#28322c;
+    --chip:#242e28;--accent:#47b97d;--on-accent:#0d110f;--live:#ee7373;--lose:#ea8e78;
+    --warn:#322b14;--focus:#8ab4f8;--input-bg:#0f1411;
+  }
+}
 *{box-sizing:border-box}
 html{font-size:17px;-webkit-text-size-adjust:100%}
 html[data-size=big]{font-size:20px}
 body{margin:0;background:var(--bg);color:var(--ink);font:1rem/1.45 system-ui,-apple-system,sans-serif}
-main{max-width:640px;margin:0 auto;padding:14px 12px 40px}
+main{max-width:680px;margin:0 auto;padding:14px 12px 48px}
 header{display:flex;align-items:center;gap:8px}
 h1{font-size:1.2rem;margin:0;flex:1}
-header button{width:44px;height:44px;flex:none;border-radius:50%;border:1px solid var(--line);background:var(--card);color:var(--ink);font:600 16px system-ui,sans-serif;cursor:pointer}
+h2{font-size:1.05rem;margin:0 0 8px}
+button,input,select{font:inherit;color:inherit}
+button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{
+  outline:3px solid var(--focus);outline-offset:2px;
+}
+header button{
+  min-width:44px;height:44px;padding:0 10px;flex:none;border-radius:999px;
+  border:1px solid var(--line);background:var(--card);color:var(--ink);
+  font:600 .9rem system-ui,sans-serif;cursor:pointer;
+}
 header button[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}
 .soft{color:var(--soft);font-size:.83rem}
 .banner{background:var(--warn);border-radius:10px;padding:10px 12px;margin-top:12px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:14px;margin-top:10px;overflow:hidden}
 .hero{padding:14px;border:2px solid var(--accent)}
 .count{font-size:2.5rem;font-weight:700;font-variant-numeric:tabular-nums;color:var(--accent);line-height:1.15}
-nav{display:flex;gap:6px;position:sticky;top:0;z-index:2;background:var(--bg);padding:10px 0 6px;margin-top:4px}
-nav button{flex:1;min-height:44px;padding:8px 4px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);font:inherit}
+nav{
+  display:grid;grid-template-columns:repeat(3,1fr);gap:6px;
+  position:sticky;top:0;z-index:2;background:var(--bg);padding:10px 0 6px;margin-top:4px;
+}
+@media (min-width:580px){nav{grid-template-columns:repeat(6,1fr)}}
+nav button{
+  min-height:44px;padding:8px 4px;border:1px solid var(--line);border-radius:10px;
+  background:var(--card);color:var(--ink);font-size:.88rem;cursor:pointer;
+}
 nav button[aria-selected=true]{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:700}
 summary{display:flex;justify-content:space-between;align-items:center;gap:10px;min-height:52px;padding:12px 14px;cursor:pointer;list-style:none}
 summary::-webkit-details-marker{display:none}
@@ -46,7 +79,7 @@ summary::-webkit-details-marker{display:none}
 .no{display:inline-flex;align-items:center;justify-content:center;min-width:2.1em;height:2.1em;padding:0 .4em;border-radius:9px;background:var(--chip);font-weight:800;font-variant-numeric:tabular-nums}
 .name{font-weight:650}
 .who,.names{font-size:.83rem;color:var(--soft);margin-top:4px}
-.out{text-decoration:line-through;opacity:.6}
+.out{text-decoration:line-through;opacity:.55}
 .warnout{color:var(--live);font-size:.78rem;font-weight:700}
 .res{font-weight:700;white-space:nowrap;font-variant-numeric:tabular-nums}
 .res.win{color:var(--accent)}
@@ -57,272 +90,129 @@ summary::-webkit-details-marker{display:none}
 .legs b{font-size:1.08rem}
 .outcome{margin-top:10px}
 footer{margin-top:22px}
+
+/* Giriş formu & ortak form kontrolleri */
+.auth-card{padding:18px 16px;margin-top:16px}
+.field{display:flex;flex-direction:column;gap:5px;margin-block-end:14px}
+.field label{font-size:.88rem;font-weight:600}
+.input,select.input{
+  width:100%;min-height:48px;padding:10px 12px;border:1px solid var(--line);
+  border-radius:10px;background:var(--input-bg);color:var(--ink);font-size:max(1rem,1em);
+}
+.input:user-invalid{border-color:var(--lose)}
+.pass-wrap{display:flex;gap:8px;align-items:stretch}
+.pass-wrap .input{flex:1}
+.btn{
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;
+  min-height:46px;padding:8px 14px;border-radius:10px;border:1px solid var(--line);
+  background:var(--card);color:var(--ink);font-weight:650;cursor:pointer;
+}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.btn.danger{border-color:var(--lose);color:var(--lose)}
+.btn.sm{min-height:38px;padding:6px 10px;font-size:.85rem}
+.btn:disabled{opacity:.55;cursor:not-allowed}
+.form-error{color:var(--lose);font-size:.88rem;font-weight:600;min-height:1.3em;margin-top:8px}
+.toast{
+  margin-top:10px;padding:10px 12px;border-radius:10px;background:var(--accent);
+  color:var(--on-accent);font-weight:650;font-size:.9rem;
+}
+
+/* Kupon Yap (Bütçe & Elle Kurucu) */
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.pill-row{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.pill{
+  min-height:40px;padding:6px 11px;border-radius:999px;border:1px solid var(--line);
+  background:var(--card);color:var(--ink);font-size:.86rem;font-weight:600;cursor:pointer;
+}
+.pill[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.horse-grid{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.hbtn{
+  display:inline-flex;align-items:center;gap:5px;min-height:40px;padding:5px 9px;
+  border-radius:10px;border:1px solid var(--line);background:var(--input-bg);
+  color:var(--ink);font-size:.84rem;cursor:pointer;font-variant-numeric:tabular-nums;
+}
+.hbtn .hn{font-weight:800;min-width:1.4em;text-align:center}
+.hbtn .hp{font-size:.76rem;color:var(--soft)}
+.hbtn[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.hbtn[aria-pressed=true] .hp{color:var(--on-accent);opacity:.9}
+.hbtn:disabled{opacity:.4;text-decoration:line-through;cursor:not-allowed}
+.leg-box{padding:10px 0;border-top:1px solid var(--line)}
+.leg-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.badge{
+  display:inline-block;padding:2px 8px;border-radius:999px;background:var(--chip);
+  color:var(--ink);font-size:.76rem;font-weight:700;
+}
+.badge.warn{background:var(--warn);color:var(--ink)}
+.summary-bar{
+  display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px 14px;
+  padding:10px 12px;margin-top:10px;border-radius:10px;background:var(--chip);
+  font-size:.88rem;font-variant-numeric:tabular-nums;
+}
+.split-2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+@media (max-width:440px){.split-2{grid-template-columns:1fr}}
+
+/* Native modal dialog */
+dialog{
+  max-width:420px;width:calc(100% - 28px);padding:18px;border-radius:14px;
+  border:1px solid var(--line);background:var(--card);color:var(--ink);
+}
+dialog:modal{overscroll-behavior:contain}
+dialog::backdrop{background:rgba(0,0,0,.55);overflow:hidden;overscroll-behavior:contain}
+.dialog-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
+.visually-hidden{
+  position:absolute;clip-path:inset(50%);overflow:hidden;width:1px;height:1px;
+  margin:-1px;padding:0;border:0;white-space:nowrap;
+}
+[hidden]{display:none !important}
 </style>
 </head>
 <body>
 <main>
-  <header><h1>Günün Kuponları</h1>
+  <header>
+    <h1>Günün Kuponları</h1>
     <button id="boyut" type="button" aria-label="Yazıyı büyüt">A+</button>
-    <button id="tema" type="button" aria-label="Açık / koyu tema">🌙</button></header>
-  <div class="soft" id="status">Yükleniyor…</div>
-  <div id="app"></div>
-  <footer class="soft">✓ tutan bahis (yanında TJK'nın ilan ettiği ikramiye), ✗ tutmayan. Kağıt üstü simülasyondur, gerçek para içermez. Resmî bahisler yalnız TJK ve yetkili bayiler üzerinden oynanır.</footer>
+    <button id="tema" type="button" aria-label="Açık / koyu tema">🌙</button>
+    <button id="cikis" type="button" hidden>Çıkış</button>
+  </header>
+
+  <div class="soft" id="status">Oturum denetleniyor…</div>
+
+  <section id="auth-gate" class="card auth-card" hidden>
+    <h2>Üye Girişi</h2>
+    <p class="soft">Bu sayfa yalnız tanımlı üyelere açıktır.</p>
+    <form id="login-form" method="post" novalidate>
+      <div class="field">
+        <label for="login-email">E-posta</label>
+        <input class="input" type="email" id="login-email" name="email" autocomplete="username"
+               spellcheck="false" autocorrect="off" autocapitalize="none" enterkeyhint="next" required>
+      </div>
+      <div class="field">
+        <label for="login-pass">Şifre</label>
+        <div class="pass-wrap">
+          <input class="input" type="password" id="login-pass" name="password"
+                 autocomplete="current-password" enterkeyhint="done" required>
+          <button type="button" id="toggle-pass" class="btn" aria-pressed="false" aria-label="Şifreyi göster">Göster</button>
+        </div>
+      </div>
+      <button type="submit" id="login-submit" class="btn primary" style="width:100%">Giriş Yap</button>
+      <div id="login-error" class="form-error" role="status" aria-live="polite"></div>
+    </form>
+  </section>
+
+  <div id="app" hidden></div>
+
+  <footer class="soft">✓ tutan bahis (yanında TJK'nın ilan ettiği ikramiye), ✗ tutmayan. Kağıt üstü simülasyon ve kişisel takip defteridir, gerçek para içermez. Resmî bahisler yalnız TJK ve yetkili bayiler üzerinden oynanır.</footer>
 </main>
-<script>
-const API = "https://api.github.com/repos/nino0435/ganyan-model/contents/KUPON.json?ref=actions-state";
-const RAW = "https://raw.githubusercontent.com/nino0435/ganyan-model/actions-state/KUPON.json";
-const LOCAL = ["localhost", "127.0.0.1"].includes(location.hostname);
-const REFRESH_MS = 90000;   // girişsiz GitHub API sınırı saatte 60 istek (değişmeyen dosyanın 304'ü sayılmaz)
-let data = null, tab = "races", lastFetch = 0, drawnKey = "", failed = false;
-const open = new Set();
-const money = new Intl.NumberFormat("tr-TR", {minimumFractionDigits: 2, maximumFractionDigits: 2});
 
-// ---------------------------------------------------------------- tema
-const dark = matchMedia("(prefers-color-scheme: dark)");
-const themeBtn = document.getElementById("tema");
-const isDark = () => (document.documentElement.dataset.theme || (dark.matches ? "dark" : "light")) === "dark";
-const themeIcon = () => {
-  themeBtn.textContent = isDark() ? "☀️" : "🌙";
-  document.querySelector("meta[name=theme-color]").content = isDark() ? "#0d110f" : "#ecebe5";
-};
-themeBtn.onclick = () => {
-  const t = isDark() ? "light" : "dark";
-  document.documentElement.dataset.theme = t;
-  try { localStorage.setItem("tema", t); } catch (e) {}
-  themeIcon();
-};
-dark.addEventListener("change", themeIcon);
-themeIcon();
-const sizeBtn = document.getElementById("boyut");
-const sizeState = () => sizeBtn.setAttribute("aria-pressed", document.documentElement.dataset.size === "big");
-sizeBtn.onclick = () => {
-  const b = document.documentElement.dataset.size === "big" ? "" : "big";
-  document.documentElement.dataset.size = b;
-  try { localStorage.setItem("boyut", b); } catch (e) {}
-  sizeState();
-};
-sizeState();
+<dialog id="confirm-dialog" aria-labelledby="confirm-title">
+  <h1 id="confirm-title" style="font-size:1.05rem;margin:0 0 8px">Kuponu sil</h1>
+  <p id="confirm-desc" class="soft" style="margin:0"></p>
+  <form method="dialog" class="dialog-actions">
+    <button class="btn" value="cancel" autofocus>Vazgeç</button>
+    <button class="btn danger" value="delete">Sil</button>
+  </form>
+</dialog>
 
-// ---------------------------------------------------------------- yardımcılar
-const today = () => new Intl.DateTimeFormat("en-CA", {timeZone: "Europe/Istanbul"}).format(new Date());
-const trDate = d => d.split("-").reverse().join(".");
-const startMs = post => post ? Date.parse(`${data.date}T${post}:00+03:00`) : NaN;
-const raceName = r => `${r.city} ${r.no}. koşu`;
-function left(ms) {
-  const s = Math.max(0, Math.floor(ms / 1000)), h = Math.floor(s / 3600);
-  const mmss = String(Math.floor(s / 60) % 60).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0");
-  return h ? `${h}:${mmss}` : mmss;
-}
-function el(tag, cls, ...kids) {
-  const e = document.createElement(tag);
-  if (cls) e.className = cls;
-  e.append(...kids.filter(k => k !== null && k !== undefined));
-  return e;
-}
-function timer(post, cls) {
-  const e = el("span", cls);
-  e.dataset.post = post || "";
-  return e;
-}
-function mark(res, pay) {
-  if (res === "win") return el("span", "res win", pay == null ? "✓" : `✓ ${money.format(pay)} TL`);
-  if (res === "lose") return el("span", "res lose", "✗");
-  if (res === "void") return el("span", "res void", "sayılmadı");
-  return null;
-}
-
-// ---------------------------------------------------------------- koşu kartları
-const agfText = h => h.agf == null ? null : el("span", "soft", `AGF %${Math.round(h.agf)}`);
-const badge = h => el("span", h.out ? "no out" : "no", String(h.n));
-function horseLines(b) {
-  const picks = b.picks;
-  if (!picks) return [el("div", "horses", el("span", "name", b.desc))];
-  const warn = picks.filter(h => h.out).map(h => h.n);
-  const note = warn.length ? el("div", "warnout", `${warn.join(", ")} numara koşmuyor`) : null;
-  if (picks.length === 1)
-    return [el("div", "horses", badge(picks[0]), el("span", "name", picks[0].name || ""), agfText(picks[0])), note];
-  const names = picks.map(h => h.name ? el("span", h.out ? "out" : "", `${h.n} ${h.name}`) : null).filter(Boolean);
-  return [el("div", "horses", ...picks.map(badge)),
-          names.length ? el("div", "names", ...names.flatMap((n, i) => i ? [" · ", n] : [n])) : null, note];
-}
-// aynı tahmini yapan kumarbazlar tek satırda; en çok seçilen üstte
-function grouped(list) {
-  const by = new Map();
-  list.forEach(b => {
-    const key = [b.type || b.desc, (b.picks || []).map(h => h.n).join("-"), b.res, b.pay].join("|");
-    if (!by.has(key)) by.set(key, {...b, who: []});
-    by.get(key).who.push(b.persona);
-  });
-  return [...by.values()].sort((x, y) => y.who.length - x.who.length);
-}
-function bets(title, list, cls) {
-  if (!list.length) return [];
-  return [el("div", "group " + cls, title),
-          ...grouped(list).map(g => el("div", "bet",
-            el("div", "top", el("span", "type", (g.type || "") + (g.who.length > 1 ? ` · ${g.who.length} kişi` : "")), mark(g.res, g.pay)),
-            ...horseLines(g),
-            el("div", "who", g.who.join(", "))))];
-}
-function raceBody(r) {
-  const parts = [...bets((r.star ? "⭐ " : "") + "CANLI TAVSİYE", r.live, "live"), ...bets("SABAH KUPONU", r.morning, "")];
-  if ((r.result || []).length) parts.unshift(el("div", "name", `Sonuç: ${r.result.join(" - ")}`));
-  else if (!r.live.length && startMs(r.post) > Date.now())
-    parts.unshift(el("div", "soft", "Canlı tavsiye koşudan yaklaşık 7 dakika önce gelecek."));
-  if (!parts.length) parts.push(el("div", "soft", "Bu koşu için kayıtlı bahis yok."));
-  if (r.info) parts.unshift(el("div", "soft", r.info));
-  return parts;
-}
-function raceChip(r) {
-  if (!(r.result || []).length) return timer(r.post, "chip");
-  const decided = [...r.live, ...r.morning].filter(b => b.res === "win" || b.res === "lose");
-  const wins = decided.filter(b => b.res === "win").length;
-  return el("span", wins ? "chip done" : "chip", decided.length ? `${wins}/${decided.length} tuttu` : "bitti");
-}
-function raceCard(r) {
-  const d = el("details", "card",
-    el("summary", "", el("span", "", `${r.star ? "⭐ " : ""}${r.post || "--:--"} · ${raceName(r)}${r.live.length ? " 🔴" : ""}`),
-       raceChip(r)),
-    el("div", "body", ...raceBody(r)));
-  d.dataset.start = r.post || "";
-  d.open = open.has(r.id);
-  d.addEventListener("toggle", () => d.open ? open.add(r.id) : open.delete(r.id));
-  return d;
-}
-
-// ---------------------------------------------------------------- altılı / çoklu kuponlar
-function coupon(c, title) {
-  const hits = c.hits || [];
-  const grid = el("div", "legs");
-  c.legs.forEach((sel, i) => {
-    const horses = (c.horses || [])[i] || sel.map(n => ({n}));
-    const nums = el("b", "", ...horses.flatMap((h, j) => [j ? " - " : "", el("span", h.out ? "out" : "", String(h.n))]));
-    const gone = horses.filter(h => h.out).map(h => h.n);
-    const cell = el("div", "", nums,
-      horses.length === 1 && horses[0].name ? el("span", "soft", ` ${horses[0].name}`) : null,
-      gone.length ? el("div", "warnout", `${gone.join(", ")} numara koşmuyor`) : null);
-    grid.append(el("span", "soft", `${c.start + i}. koşu`), cell,
-      hits[i] == null ? el("span", "") : el("span", hits[i] ? "res win" : "res lose", hits[i] ? "✓" : "✗"));
-  });
-  const decided = hits.filter(h => h != null), ok = decided.filter(Boolean).length;
-  const outcome =
-    c.res === "win" ? el("div", "outcome res win", `✓ Tuttu${c.pay != null ? ` · ikramiye ${money.format(c.pay)} TL` : ""}`)
-    : c.res === "lose" ? el("div", "outcome res lose", `✗ Tutmadı · ${ok}/${c.legs.length} ayak tuttu`)
-    : c.res === "void" ? el("div", "outcome soft", "Sayılmadı")
-    : decided.length ? el("div", "outcome soft", `${ok}/${decided.length} ayak tuttu, ${c.legs.length - decided.length} ayak kaldı`)
-    : null;
-  const d = el("div", "card coupon", el("div", "", el("b", "", c.persona)),
-    el("div", "soft", `${c.city} · ${title} · ilk ayak ${c.post || "--:--"}`), grid, outcome);
-  d.dataset.start = c.post || "";
-  return d;
-}
-
-// ---------------------------------------------------------------- karne (gün gün başarı)
-const whole = new Intl.NumberFormat("tr-TR", {maximumFractionDigits: 0});
-const signed = n => `${Math.round(n) > 0 ? "+" : ""}${whole.format(Math.round(n))} TL`;
-const KINDS = [["morning", "KUPONLAR"], ["live", "CANLI TAVSİYELER"]];
-function score(label, s) {
-  const net = Math.round(s.ret - s.stake);
-  return el("div", "bet",
-    el("div", "top", el("span", "type", label),
-      s.n ? el("span", net > 0 ? "res win" : net < 0 ? "res lose" : "res", signed(net)) : null),
-    s.n ? el("div", "name", `${s.hit}/${s.n} tuttu · isabet %${Math.round(100 * s.hit / s.n)}`) : null,
-    s.n ? el("div", "who", `Yatan ${whole.format(s.stake)} TL · dönen ${whole.format(s.ret)} TL`) : null,
-    s.best ? el("div", "who", `En büyük vuruş: ${s.best.label}, ${signed(s.best.net)}`) : null,
-    s.wait ? el("div", "who", `${s.wait} bahis sonuç bekliyor`) : null);
-}
-const scoreCard = (title, day) =>
-  el("div", "card coupon", el("b", "", title), ...KINDS.filter(([k]) => day[k]).map(([k, label]) => score(label, day[k])));
-function scorecard() {
-  const days = data.karne || [];
-  if (!days.length) return [];
-  const total = {};
-  days.forEach(d => KINDS.forEach(([k]) => {
-    if (!d[k]) return;
-    total[k] = total[k] || {n: 0, hit: 0, stake: 0, ret: 0};
-    ["n", "hit", "stake", "ret"].forEach(f => total[k][f] += d[k][f]);
-  }));
-  return [...(days.length > 1 ? [scoreCard(`Toplam · ${days.length} gün`, total)] : []),
-          ...days.map(d => scoreCard(trDate(d.date), d)),
-          el("div", "soft", "Tutarlar sanal TL. Parasız ek bahis türleri ve sayılmayan bahisler karneye girmez.")];
-}
-
-// ---------------------------------------------------------------- çizim
-const nextRace = () => data.races.find(r => startMs(r.post) > Date.now());
-
-function draw() {
-  const app = document.getElementById("app");
-  app.replaceChildren();
-  if (!data) return;
-  if (data.date !== today()) {
-    app.append(el("div", "banner", `Bugünün kuponları henüz hazır değil (genellikle 10:40 civarında gelir). Aşağıda ${trDate(data.date)} günü ve sonuçları var.`));
-  } else {
-    // sabah önce yalnız koşu saatleri gelir; kuponlar günlük güncelleme bitince eklenir
-    const ready = data.altili.length || data.multi.length || data.races.some(r => r.morning.length);
-    if (!ready && Date.now() < Date.parse(`${data.date}T12:00:00+03:00`))
-      app.append(el("div", "banner", "Sabah kuponları hazırlanıyor, genellikle 10:40 civarında gelir."));
-    const next = nextRace();
-    if (next)
-      app.append(el("section", "card hero", el("div", "soft", `Sıradaki koşu · ${next.post} · ${raceName(next)}`),
-        timer(next.post, "count"), ...raceBody(next)));
-    else
-      app.append(el("div", "banner", "Bugün başlayacak koşu kalmadı."));
-  }
-  const nav = el("nav");
-  [["races", "Koşular"], ["altili", "Altılı"], ["multi", "Çoklu"], ["karne", "Karne"]].forEach(([key, label]) => {
-    const b = el("button", "", label);
-    b.setAttribute("aria-selected", tab === key);
-    b.onclick = () => { tab = key; draw(); tick(); };
-    nav.append(b);
-  });
-  app.append(nav);
-  const list = tab === "races" ? data.races.map(raceCard)
-    : tab === "altili" ? data.altili.map(c => coupon(c, `Altılı (${c.cost} TL)`))
-    : tab === "multi" ? data.multi.map(c => coupon(c, `${c.name} (${c.combos} komb.)`))
-    : scorecard();
-  if (tab === "altili" || tab === "multi")
-    (data.late || []).filter(c => startMs(c.post) > Date.now()).forEach(c => list.push(el("div", "card coupon soft",
-      `${c.city} kuponları ilk koşudan yaklaşık 1 saat önce gelecek (${c.at} civarı).`)));
-  app.append(...(list.length ? list : [el("div", "card coupon soft", tab === "karne" ? "Karne henüz hazır değil." : "Henüz kupon yok.")]));
-}
-
-function tick() {
-  if (!data) return;
-  const next = data.date === today() ? nextRace() : null;
-  const key = `${data.generated_at}|${today()}|${next ? next.id : ""}`;
-  if (key !== drawnKey) { drawnKey = key; draw(); }
-  const now = Date.now();
-  document.querySelectorAll("[data-post]").forEach(e => {
-    const t = startMs(e.dataset.post);
-    e.textContent = isNaN(t) ? "" : t > now ? left(t - now) : "sonuç bekleniyor";
-  });
-  document.querySelectorAll("[data-start]").forEach(e => e.classList.toggle("started", startMs(e.dataset.start) <= now));
-  document.getElementById("status").textContent =
-    `${trDate(data.date)} · son güncelleme ${data.generated_at.slice(11, 16)}` + (failed ? " · bağlantı sorunu, tekrar denenecek" : "");
-}
-
-// ---------------------------------------------------------------- veri
-async function get(url, headers) {
-  const res = await fetch(url, {headers, cache: "no-cache"});
-  if (!res.ok) throw new Error(res.status);
-  return res.json();
-}
-async function load() {
-  lastFetch = Date.now();
-  try {
-    const fresh = LOCAL ? await get("KUPON.json")
-      : await get(API, {Accept: "application/vnd.github.raw+json"}).catch(() => get(RAW));   // yedek 5 dk'ya kadar gecikebilir
-    if (!data || fresh.generated_at >= data.generated_at) data = fresh;
-    failed = false;
-  } catch (e) {
-    failed = true;
-    if (!data) document.getElementById("status").textContent = "Veri henüz yok ya da alınamadı; tekrar denenecek.";
-  }
-  tick();
-}
-load();
-setInterval(load, REFRESH_MS);
-setInterval(tick, 1000);
-document.addEventListener("visibilitychange", () => { if (!document.hidden && Date.now() - lastFetch > 30000) load(); });
-</script>
+<script type="module" src="app.js"></script>
 </body>
 </html>

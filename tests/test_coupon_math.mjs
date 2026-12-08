@@ -1,0 +1,125 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  allocateCoupon,
+  buildPersonalKarne,
+  computeHitProb,
+  evaluateSavedCoupon,
+  generateCouponPlan,
+} from "../site/coupon_math.js";
+
+function sampleLegs() {
+  return [
+    [{ n: 1, p: 0.45, agf: 40, out: false }, { n: 2, p: 0.25, agf: 30, out: false }, { n: 3, p: 0.20, agf: 15, out: false }, { n: 4, p: 0.10, agf: 15, out: false }],
+    [{ n: 1, p: 0.55, agf: 50, out: false }, { n: 2, p: 0.20, agf: 25, out: false }, { n: 3, p: 0.15, agf: 15, out: false }, { n: 4, p: 0.10, agf: 10, out: false }],
+    [{ n: 1, p: 0.30, agf: 20, out: false }, { n: 2, p: 0.28, agf: 35, out: false }, { n: 3, p: 0.22, agf: 25, out: false }, { n: 4, p: 0.20, agf: 20, out: false }],
+    [{ n: 1, p: 0.60, agf: 55, out: false }, { n: 2, p: 0.20, agf: 25, out: false }, { n: 3, p: 0.20, agf: 20, out: false }],
+    [{ n: 1, p: 0.35, agf: 35, out: false }, { n: 2, p: 0.30, agf: 20, out: false }, { n: 3, p: 0.20, agf: 25, out: false }, { n: 4, p: 0.15, agf: 20, out: false }],
+    [{ n: 1, p: 0.40, agf: 40, out: false }, { n: 2, p: 0.30, agf: 30, out: false }, { n: 3, p: 0.20, agf: 15, out: false }, { n: 4, p: 0.10, agf: 15, out: false }],
+  ];
+}
+
+test("allocateCoupon stays under budget and increases hitProb with larger budget", () => {
+  const legs = sampleLegs();
+  const c200 = allocateCoupon(legs, { budgetTl: 200, unitTl: 1.25, strategy: "model" });
+  const c500 = allocateCoupon(legs, { budgetTl: 500, unitTl: 1.25, strategy: "model" });
+  assert.ok(c200.cost > 0 && c200.cost <= 200);
+  assert.ok(c500.cost > c200.cost && c500.cost <= 500);
+  assert.ok(c500.hitProb > c200.hitProb);
+  assert.equal(c200.selected.length, 6);
+  assert.ok(Math.abs(computeHitProb(legs, c200.selected) - c200.hitProb) < 1e-9);
+});
+
+test("generateCouponPlan supports tiers (200/300/500) and multi2/multi3 diversification", () => {
+  const legs = sampleLegs();
+  const tiers = generateCouponPlan(legs, { mode: "tiers", unitTl: 1.25, strategy: "model" });
+  assert.equal(tiers.length, 3);
+  assert.deepEqual(tiers.map((t) => t.targetBudget), [200, 300, 500]);
+  assert.ok(tiers[0].cost <= 200 && tiers[1].cost <= 300 && tiers[2].cost <= 500);
+
+  const m2 = generateCouponPlan(legs, { mode: "multi2", budgetTl: 300, unitTl: 1.25 });
+  assert.equal(m2.length, 2);
+  assert.equal(m2[0].strategy, "model");
+  assert.equal(m2[1].strategy, "sigorta");
+  assert.ok(m2[0].cost + m2[1].cost <= 300.01);
+
+  const m3 = generateCouponPlan(legs, { mode: "multi3", budgetTl: 500, unitTl: 1.25 });
+  assert.equal(m3.length, 3);
+  assert.equal(m3[2].strategy, "surpriz");
+});
+
+test("evaluateSavedCoupon and buildPersonalKarne settle altili, multi, and single bets accurately", () => {
+  const dayRes = {
+    date: "2026-12-07",
+    races: {
+      "2026-12-07_Bursa_1": { status: "result", finish: [4, 2, 7], scratched: [], ganyan: { "4": 3.5 } },
+      "2026-12-07_Bursa_2": { status: "result", finish: [1, 5, 3], scratched: [], ganyan: { "1": 2.0 } },
+      "2026-12-07_Bursa_3": { status: "result", finish: [2, 6, 1], scratched: [], ganyan: { "2": 4.2 } },
+      "2026-12-07_Bursa_4": { status: "result", finish: [3, 1, 2], scratched: [], ganyan: { "3": 5.0 } },
+      "2026-12-07_Bursa_5": { status: "result", finish: [6, 2, 4], scratched: [], ganyan: { "6": 2.8 } },
+      "2026-12-07_Bursa_6": { status: "result", finish: [5, 1, 8], scratched: [], ganyan: { "5": 3.1 } },
+    },
+    altili: [
+      { city: "Bursa", which: 1, start: 1, end: 6, legs: [[4], [1], [2], [3], [6], [5]], payout: 2450.5 },
+    ],
+    bets: {
+      "2026-12-07_Bursa_1": { "İKİLİ": [["2/4", 9.4]], "PLASE": [["4", 1.8], ["2", 2.2]] },
+      "2026-12-07_Bursa_6": { "1. 3'LÜ GANYAN": [["3/6/5", 180.0]] },
+    },
+  };
+
+  const altWin = {
+    date: "2026-12-07", kind: "altili", city: "Bursa", bet_name: "ALTILI", first_post: "14:00",
+    race_ids: [1, 2, 3, 4, 5, 6].map((n) => `2026-12-07_Bursa_${n}`),
+    legs: [
+      { race_id: "2026-12-07_Bursa_1", no: 1, horses: [4, 2] },
+      { race_id: "2026-12-07_Bursa_2", no: 2, horses: [1] },
+      { race_id: "2026-12-07_Bursa_3", no: 3, horses: [2, 6] },
+      { race_id: "2026-12-07_Bursa_4", no: 4, horses: [3] },
+      { race_id: "2026-12-07_Bursa_5", no: 5, horses: [6, 2] },
+      { race_id: "2026-12-07_Bursa_6", no: 6, horses: [5] },
+    ],
+    combos: 8, unit_tl: 1.25, cost_tl: 10,
+    created_at_ms: Date.parse("2026-12-07T13:30:00+03:00"),
+  };
+  const evAlt = evaluateSavedCoupon(altWin, dayRes);
+  assert.equal(evAlt.status, "win");
+  assert.equal(evAlt.payout, 2450.5);
+  assert.equal(evAlt.net, 2440.5);
+  assert.equal(evAlt.late, false);
+
+  const ganyanLose = {
+    date: "2026-12-07", kind: "single", city: "Bursa", bet_name: "GANYAN", first_post: "14:00",
+    race_ids: ["2026-12-07_Bursa_1"],
+    legs: [{ race_id: "2026-12-07_Bursa_1", no: 1, horses: [2] }],
+    combos: 1, unit_tl: 100, cost_tl: 100,
+    created_at_ms: Date.parse("2026-12-07T14:05:00+03:00"),
+  };
+  const evG = evaluateSavedCoupon(ganyanLose, dayRes);
+  assert.equal(evG.status, "lose");
+  assert.equal(evG.payout, 0);
+  assert.equal(evG.net, -100);
+  assert.equal(evG.late, true);
+
+  const g3Win = {
+    date: "2026-12-07", kind: "g3", city: "Bursa", bet_name: "1. 3'LÜ GANYAN", first_post: "15:30",
+    race_ids: [4, 5, 6].map((n) => `2026-12-07_Bursa_${n}`),
+    legs: [
+      { race_id: "2026-12-07_Bursa_4", no: 4, horses: [3, 1] },
+      { race_id: "2026-12-07_Bursa_5", no: 5, horses: [6] },
+      { race_id: "2026-12-07_Bursa_6", no: 6, horses: [5, 1] },
+    ],
+    combos: 4, unit_tl: 1, cost_tl: 4,
+    created_at_ms: Date.parse("2026-12-07T15:00:00+03:00"),
+  };
+  const evG3 = evaluateSavedCoupon(g3Win, dayRes);
+  assert.equal(evG3.status, "win");
+  assert.equal(evG3.payout, 180.0);
+
+  const karne = buildPersonalKarne([altWin, ganyanLose, g3Win], { "2026-12-07": dayRes });
+  assert.equal(karne.total.n, 3);
+  assert.equal(karne.total.hit, 2);
+  assert.equal(karne.total.stake, 114);
+  assert.equal(karne.total.ret, 2630.5);
+  assert.equal(karne.total.net, 2516.5);
+});

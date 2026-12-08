@@ -21,9 +21,9 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
 from ganyan.kumarbaz_extra import (  # noqa: E402
-    EXTRA_TYPES, LABELS, LATE_MIN, MULTI_TYPES, evening_cities, program_offers,
+    EXTRA_TYPES, LABELS, LATE_MIN, MULTI, MULTI_TYPES, _MULTI_RE, evening_cities, offered, program_offers,
 )
-from ganyan.kumarbaz_personas import BET, UNIT, combos_of  # noqa: E402
+from ganyan.kumarbaz_personas import ALT_UNIT_TL, BET, UNIT, combos_of  # noqa: E402
 from ganyan.parse_program import RACE_RE  # noqa: E402
 from ganyan.tjk import DELAY, get as tjk_get, program_csv_url  # noqa: E402
 
@@ -161,10 +161,165 @@ def _scorecard(state_conn, tracks):
     return [{"date": d, **days[d]} for d in sorted(days, reverse=True)]
 
 
+def _load_model_probs(conns, date_str, model_version="v10_hlb"):
+    """{(race_id, prog_no): p_win} — verilen DB'lerden sırayla okur (sonraki öncekini ezer)."""
+    out = {}
+    for conn in conns:
+        if conn is None:
+            continue
+        try:
+            rows = conn.execute(
+                "SELECT race_id, prog_no, p_win FROM predictions_v5 "
+                "WHERE model_version = ? AND race_id LIKE ? ORDER BY created_at",
+                (model_version, f"{date_str}%"),
+            ).fetchall()
+        except sqlite3.OperationalError:
+            continue
+        for rid, pno, p_win in rows:
+            if pno is not None and p_win is not None:
+                out[(rid, int(pno))] = float(p_win)
+    return out
+
+
+def _day_pools(main_conn, races, date_str, prog_dir=None):
+    """Günün tüm çok ayaklı havuzları (Altılı + programdaki 3'lü/4'lü/5'li/7'li Ganyan ve 7'li Plase)."""
+    pools = []
+    seen = set()
+    try:
+        alt_rows = main_conn.execute(
+            "SELECT city, which, start_race, end_race FROM altili WHERE date = ? ORDER BY city, start_race",
+            (date_str,),
+        ).fetchall()
+    except sqlite3.OperationalError:
+        alt_rows = []
+    for city, which, start, end in alt_rows:
+        if start is None or end is None or end - start != 5:
+            continue
+        rids = [f"{date_str}_{city}_{n}" for n in range(int(start), int(end) + 1)]
+        if any(rid not in races for rid in rids):
+            continue
+        key = (city, "altili", int(start))
+        if key in seen:
+            continue
+        seen.add(key)
+        post = races[rids[0]][2]
+        label = f"{which}. ALTILI GANYAN" if which else "ALTILI GANYAN"
+        pools.append({
+            "id": f"{city}|altili|{int(start)}",
+            "kind": "altili",
+            "name": label,
+            "bet_name": "ALTILI",
+            "city": city,
+            "start": int(start),
+            "end": int(end),
+            "post": post,
+            "race_ids": rids,
+            "unit_tl": float(ALT_UNIT_TL),
+        })
+    if prog_dir and Path(prog_dir).is_dir():
+        for city, tok, nos in offered(prog_dir, date_str):
+            m = _MULTI_RE.match(tok)
+            if not m or m.group(1) not in MULTI:
+                continue
+            bet_type, _n, _max_c = MULTI[m.group(1)]
+            rids = [f"{date_str}_{city}_{n}" for n in nos]
+            if any(rid not in races for rid in rids):
+                continue
+            key = (city, bet_type, int(nos[0]))
+            if key in seen:
+                continue
+            seen.add(key)
+            post = races[rids[0]][2]
+            pools.append({
+                "id": f"{city}|{bet_type}|{int(nos[0])}",
+                "kind": bet_type,
+                "name": tok,
+                "bet_name": tok,
+                "city": city,
+                "start": int(nos[0]),
+                "end": int(nos[-1]),
+                "post": post,
+                "race_ids": rids,
+                "unit_tl": 1.0,
+            })
+    kind_rank = {"altili": 0, "g5": 1, "g4": 2, "g3": 3, "g7": 4, "p7": 5}
+    pools.sort(key=lambda x: (x["post"] or "99:99", x["city"], kind_rank.get(x["kind"], 9), x["start"]))
+    return pools
+
+
+def day_results_data(main_conn, date_str):
+    """Bir günün sonuç ve resmî TJK ikramiye özeti (Firestore days/YYYY-MM-DD belgesi için).
+
+    Kayıtlı kullanıcı kuponlarının geçmiş/güncel günlerde otomatik tuttu/tutmadı hesabında kullanılır.
+    """
+    races_out = {}
+    for rid, city, no, post, status in main_conn.execute(
+        "SELECT race_id, city, race_no, post_time, COALESCE(status, '') FROM races WHERE date = ? ORDER BY post_time, race_id",
+        (date_str,),
+    ):
+        races_out[rid] = {
+            "city": city, "no": int(no), "post": post, "status": status,
+            "finish": [], "scratched": [], "ganyan": {},
+        }
+    for rid, pno, fin, gny, scr in main_conn.execute(
+        "SELECT ru.race_id, ru.prog_no, ru.finish, ru.ganyan, COALESCE(ru.scratched, 0) "
+        "FROM runners ru JOIN races r USING(race_id) WHERE r.date = ? AND ru.prog_no IS NOT NULL "
+        "ORDER BY CASE WHEN ru.finish IS NULL OR ru.finish < 1 THEN 999 ELSE ru.finish END, ru.prog_no",
+        (date_str,),
+    ):
+        item = races_out.get(rid)
+        if item is None:
+            continue
+        p = int(pno)
+        if scr:
+            item["scratched"].append(p)
+            continue
+        if item["status"] == "result" and fin is not None and int(fin) >= 1:
+            item["finish"].append(p)
+        if gny is not None and float(gny) > 0:
+            item["ganyan"][str(p)] = round(float(gny), 2)
+
+    altili_out = []
+    try:
+        for city, which, start, end, legs_raw, pay in main_conn.execute(
+            "SELECT city, which, start_race, end_race, legs, payout FROM altili WHERE date = ? ORDER BY city, start_race",
+            (date_str,),
+        ):
+            legs = None
+            if legs_raw:
+                try:
+                    legs = json.loads(legs_raw)
+                except Exception:
+                    legs = None
+            altili_out.append({
+                "city": city,
+                "which": which,
+                "start": None if start is None else int(start),
+                "end": None if end is None else int(end),
+                "legs": legs,
+                "payout": None if pay is None else round(float(pay), 2),
+            })
+    except sqlite3.OperationalError:
+        pass
+
+    bets_out = {}
+    try:
+        for rid, bet, combo, pay in main_conn.execute(
+            "SELECT b.race_id, b.bet, b.combo, b.payout FROM bets b JOIN races r USING(race_id) "
+            "WHERE r.date = ? AND b.payout IS NOT NULL AND b.payout > 0",
+            (date_str,),
+        ):
+            bets_out.setdefault(rid, {}).setdefault(bet, []).append([combo, round(float(pay), 2)])
+    except sqlite3.OperationalError:
+        pass
+
+    return {"date": date_str, "races": races_out, "altili": altili_out, "bets": bets_out}
+
+
 def page_data(main_conn, state_conn, date_str, now=None, track="B_sabah_v10", live_track="C_canli_v10", offers=None,
-              scratched=None):
+              scratched=None, pred_conns=None, prog_dir=None, model_version="v10_hlb"):
     """Web sayfasının (site/index.html) okuduğu JSON: günün koşuları ve sonuçları, her koşunun bahisleri ve
-    tuttu/tutmadı bilgisi, altılı ve çoklu kuponlar (ayak ayak)."""
+    tuttu/tutmadı bilgisi, altılı ve çoklu kuponlar (ayak ayak), artı kupon kurucu için tüm at olasılıkları."""
     now = now or datetime.datetime.now(ZoneInfo("Europe/Istanbul"))
     races = _races(main_conn, date_str)
     finish = {}       # sonucu yazılmış koşu -> [(derece, at no)]
@@ -175,25 +330,44 @@ def page_data(main_conn, state_conn, date_str, now=None, track="B_sabah_v10", li
         (date_str,),
     ):
         finish.setdefault(rid, []).append((int(pos), int(pno)))
-    names, out_db = {}, set()
+    names, out_db, by_race_progs = {}, set(), {}
     for rid, pno, name, scr in main_conn.execute(
         "SELECT ru.race_id, ru.prog_no, ru.name, COALESCE(ru.scratched, 0) FROM runners ru JOIN races r USING(race_id) "
-        "WHERE r.date = ? AND ru.prog_no IS NOT NULL", (date_str,),
+        "WHERE r.date = ? AND ru.prog_no IS NOT NULL ORDER BY ru.prog_no", (date_str,),
     ):
-        names[(rid, int(pno))] = name
+        p = int(pno)
+        names[(rid, p)] = name
+        by_race_progs.setdefault(rid, []).append(p)
         if scr:
-            out_db.add((rid, int(pno)))
+            out_db.add((rid, p))
     agf = {}          # en son AGF %
     for rid, pno, pct in main_conn.execute(
         "SELECT s.race_id, s.prog_no, s.agf_pct FROM agf_snapshots s JOIN races r USING(race_id) "
         "WHERE r.date = ? AND s.agf_pct > 0 ORDER BY s.captured_at", (date_str,),
     ):
         agf[(rid, int(pno))] = pct
+    p_map = _load_model_probs([*(pred_conns or ()), state_conn], date_str, model_version=model_version)
 
     def horse(rid, pno):
         city, no, _post = races.get(rid, ("?", None, None))
         out = (rid, pno) in out_db or (city, no, pno) in (scratched or ())
         return {"n": pno, "name": names.get((rid, pno)), "agf": agf.get((rid, pno)), "out": out}
+
+    def race_runners(rid):
+        city, no, _post = races.get(rid, ("?", None, None))
+        out_list = []
+        for pno in by_race_progs.get(rid, ()):
+            is_out = (rid, pno) in out_db or (city, no, pno) in (scratched or ())
+            pv = p_map.get((rid, pno))
+            av = agf.get((rid, pno))
+            out_list.append({
+                "n": pno,
+                "name": names.get((rid, pno)),
+                "p": None if pv is None else round(pv, 4),
+                "agf": None if av is None else round(float(av), 2),
+                "out": is_out,
+            })
+        return out_list
 
     by_id = {}
     for rid, city, no, post, breed, distance, surface, cls in main_conn.execute(
@@ -203,7 +377,8 @@ def page_data(main_conn, state_conn, date_str, now=None, track="B_sabah_v10", li
         info = [f"{distance} m" if distance else "", surface or "",
                 {"Ingiliz": "İngiliz", "Arap": "Arap"}.get(breed, ""), (cls or "").strip()]
         by_id[rid] = {"id": rid, "city": city, "no": no, "post": post, "info": " · ".join(x for x in info if x),
-                      "star": False, "live": [], "morning": [], "result": [p for _, p in finish.get(rid, [])[:3]]}
+                      "star": False, "live": [], "morning": [], "result": [p for _, p in finish.get(rid, [])[:3]],
+                      "runners": race_runners(rid)}
     altili, multi = [], []
     rows = state_conn.execute(
         "SELECT track, persona, race_id, bet_type, combo, stake_tl, settled, win, payout_tl FROM vb_bets "
@@ -257,6 +432,7 @@ def page_data(main_conn, state_conn, date_str, now=None, track="B_sabah_v10", li
         "races": sorted(by_id.values(), key=lambda r: (r["post"] or "99:99", r["city"], r["no"])),
         "altili": sorted(altili, key=order),
         "multi": sorted(multi, key=order),
+        "pools": _day_pools(main_conn, races, date_str, prog_dir=prog_dir),
         "late": late,
         "karne": _scorecard(state_conn, (track, live_track)),
     }
@@ -377,6 +553,9 @@ def main(argv=None):
     ap.add_argument("--track", default="B_sabah_v10")
     ap.add_argument("--out", help="Linkleri bu markdown dosyasına yaz")
     ap.add_argument("--json", help="Web sayfasının verisini bu dosyaya yaz")
+    ap.add_argument("--day-results", help="Günün sonuç/ikramiye özetini bu JSON dosyasına yaz (Firestore days/ için)")
+    ap.add_argument("--morning-db", action="append", default=[],
+                    help="Sabah/akşam ek tahmin DB'si (v10_hlb p_win yedek kaynağı; birden çok kez verilebilir)")
     ap.add_argument("--prog-dir", default="data/raw/program", help="Günün program CSV'leri (açılmamış türler gizlenir)")
     ap.add_argument("--fetch-program", action="store_true", help="Eksik program CSV'lerini TJK'dan indir")
     ap.add_argument("phones", nargs="*", help="Alıcı numaraları, 90 ile başlayan, + olmadan (boşsa WhatsApp'ta seçilir)")
@@ -384,29 +563,40 @@ def main(argv=None):
 
     main_conn = sqlite3.connect(args.main_db)
     state_conn = sqlite3.connect(args.state_db)
-    if args.fetch_program:
-        try:
-            _fetch_programs(args.prog_dir, args.date,
-                            sorted({city for city, _no, _post in _races(main_conn, args.date).values()}))
-        except Exception as exc:
-            print(f"[whatsapp] UYARI: program indirilemedi: {exc!r}")
-    offers = _offers(args.prog_dir, args.date)
-    messages = build_messages(main_conn, state_conn, args.date, args.track, offers=offers)
+    extra_pred_conns = [sqlite3.connect(p) for p in args.morning_db if p and Path(p).is_file()]
+    try:
+        if args.fetch_program:
+            try:
+                _fetch_programs(args.prog_dir, args.date,
+                                sorted({city for city, _no, _post in _races(main_conn, args.date).values()}))
+            except Exception as exc:
+                print(f"[whatsapp] UYARI: program indirilemedi: {exc!r}")
+        offers = _offers(args.prog_dir, args.date)
+        messages = build_messages(main_conn, state_conn, args.date, args.track, offers=offers)
 
-    if args.out:
-        page = build_live_messages(main_conn, state_conn, args.date, offers=offers) + messages
-        Path(args.out).write_text(markdown(args.date, page), encoding="utf-8")
-        print(f"[whatsapp] yazıldı: {args.out} ({len(page)} mesaj)")
+        if args.out:
+            page = build_live_messages(main_conn, state_conn, args.date, offers=offers) + messages
+            Path(args.out).write_text(markdown(args.date, page), encoding="utf-8")
+            print(f"[whatsapp] yazıldı: {args.out} ({len(page)} mesaj)")
 
-    # web verisi en sonda: buradaki bir hata KUPON.md'yi engellemesin
-    if args.json:
-        data = page_data(main_conn, state_conn, args.date, track=args.track, offers=offers,
-                         scratched=_scratched(args.prog_dir, args.date))
-        Path(args.json).write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-        print(f"[whatsapp] yazıldı: {args.json} ({len(data['races'])} koşu)")
+        # web verisi en sonda: buradaki bir hata KUPON.md'yi engellemesin
+        if args.json:
+            data = page_data(main_conn, state_conn, args.date, track=args.track, offers=offers,
+                             scratched=_scratched(args.prog_dir, args.date),
+                             pred_conns=extra_pred_conns, prog_dir=args.prog_dir)
+            Path(args.json).write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+            print(f"[whatsapp] yazıldı: {args.json} ({len(data['races'])} koşu, {len(data['pools'])} havuz)")
 
-    if args.out or args.json:
-        return 0
+        if args.day_results:
+            res_data = day_results_data(main_conn, args.date)
+            Path(args.day_results).write_text(json.dumps(res_data, ensure_ascii=False), encoding="utf-8")
+            print(f"[whatsapp] yazıldı: {args.day_results} ({len(res_data['races'])} koşu sonucu)")
+
+        if args.out or args.json or args.day_results:
+            return 0
+    finally:
+        for c in extra_pred_conns:
+            c.close()
 
     if not messages:
         print(f"{args.date} / {args.track} için kayıtlı bahis bulunamadı.")

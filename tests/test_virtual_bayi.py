@@ -1194,3 +1194,57 @@ def test_day_done_and_late_altili_live_results(tmp_path, monkeypatch):
     assert vb.cmd_day_done(args) == 0
     assert vb.cmd_live_results(args, now=t2) == 3
 
+
+def test_page_runners_pools_and_day_results_data(tmp_path):
+    """page_data: tüm koşan at olasılıklarını (morning + live override) ve günün çoklu havuzlarını taşır;
+    day_results_data: günün sonuç ve resmî ikramiye özetini üretir."""
+    from scripts import send_whatsapp_links as wl
+
+    date = "2026-09-10"
+    main = sqlite3.connect(":memory:")
+    _main_db().backup(main)
+    for no in range(1, 7):
+        rid = f"{date}_Bursa_{no}"
+        _add_race(
+            main, rid, date, "Bursa", no, f"1{no}:00", "result" if no == 1 else "scheduled",
+            [(1, f"h{no}1", 1 if no == 1 else None, 2.4 if no == 1 else None, 0),
+             (2, f"h{no}2", 2 if no == 1 else None, None, 0)],
+        )
+        main.execute("UPDATE runners SET name = 'AT ' || prog_no WHERE race_id = ?", (rid,))
+        _add_snap(main, rid, 1, f"{date}T10:00:00+03:00", 55.0, None)
+        _add_snap(main, rid, 2, f"{date}T10:00:00+03:00", 45.0, None)
+    main.execute(
+        "INSERT INTO altili (date, city, which, start_race, end_race, legs, payout) VALUES (?,?,?,?,?,?,?)",
+        (date, "Bursa", 1, 1, 6, json.dumps([[1]] * 6), 4200.5),
+    )
+    main.execute(
+        "INSERT INTO bets (race_id, bet, combo, payout) VALUES (?,?,?,?)",
+        (f"{date}_Bursa_1", "PLASE", "1", 1.55),
+    )
+    main.commit()
+
+    morning = sqlite3.connect(":memory:")
+    morning.execute("CREATE TABLE predictions_v5 (race_id TEXT, prog_no INT, model_version TEXT, p_win REAL, created_at TEXT)")
+    morning.execute("INSERT INTO predictions_v5 VALUES (?,?,?,?,?)", (f"{date}_Bursa_1", 1, "v10_hlb", 0.50, "t0"))
+    morning.execute("INSERT INTO predictions_v5 VALUES (?,?,?,?,?)", (f"{date}_Bursa_1", 2, "v10_hlb", 0.50, "t0"))
+    morning.commit()
+
+    state = sqlite3.connect(":memory:")
+    vb.ensure_schema(state)
+    state.execute("CREATE TABLE predictions_v5 (race_id TEXT, prog_no INT, model_version TEXT, p_win REAL, created_at TEXT)")
+    state.execute("INSERT INTO predictions_v5 VALUES (?,?,?,?,?)", (f"{date}_Bursa_1", 1, "v10_hlb", 0.62, "t1"))
+    state.commit()
+
+    d = wl.page_data(main, state, date, pred_conns=[morning])
+    r1 = d["races"][0]
+    assert [(x["n"], x["p"], x["agf"]) for x in r1["runners"]] == [(1, 0.62, 55.0), (2, 0.5, 45.0)]
+    assert len(d["pools"]) == 1 and d["pools"][0]["kind"] == "altili" and d["pools"][0]["unit_tl"] == 1.25
+
+    res = wl.day_results_data(main, date)
+    assert res["date"] == date
+    assert res["races"][f"{date}_Bursa_1"]["finish"] == [1, 2]
+    assert res["races"][f"{date}_Bursa_1"]["ganyan"] == {"1": 2.4}
+    assert res["altili"][0]["payout"] == 4200.5
+    assert res["bets"][f"{date}_Bursa_1"]["PLASE"] == [["1", 1.55]]
+
+

@@ -1,0 +1,263 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model (Project: ganyan-kupon, Database: (default))
+// ===============================================================
+//
+// Collection: members
+// Document ID: {uid} (Firebase Auth UID)
+// Managed exclusively by Admin SDK (no client writes, no listing).
+// Contains PII (email, name) — strictly owner-get only.
+// Fields:
+//   - email: string (required, PII) - member email address
+//   - name: string (required, PII) - member display name
+//   - active: bool (required) - allowlist gate; must be true for app access
+//   - role: string (required) - member role (admin-managed)
+//   - createdAt: timestamp (required) - account provisioning timestamp
+//
+// Collection: feeds
+// Document ID: 'latest' (only 'latest' is readable by active members)
+// Managed exclusively by Admin SDK (no client writes, no listing).
+// Contains current published race/coupon feed payload.
+//
+// Collection: days
+// Document ID: {dateId} matching 'YYYY-MM-DD'
+// Managed exclusively by Admin SDK (no client writes, no listing).
+// Contains per-day race program, predictions, and results payload.
+//
+// Collection: users
+// Document ID: {uid}
+// Parent document itself is not readable or writable by clients.
+//
+// Subcollection: users/{uid}/coupons
+// Document ID: {couponId} (1..128 chars)
+// Private per-user saved coupons; immutable after creation (no updates).
+// Fields (all 16 required, no extraneous fields allowed):
+//   - uid: string (required, must equal path {uid} and request.auth.uid)
+//   - date: string (required, YYYY-MM-DD)
+//   - kind: string (required, enum: altili|g3|g4|g5|g7|p7|single)
+//   - title: string (required, 1..120 chars)
+//   - note: string (required, 0..200 chars)
+//   - city: string (required, 1..40 chars)
+//   - bet_name: string (required, 1..40 chars)
+//   - strategy: string (required, enum: model|agf|surpriz|sigorta|manual)
+//   - first_post: string (required, '' or HH:MM 24h)
+//   - race_ids: list<string> (required, 1..7 items, each string 1..64 chars)
+//   - legs: list<map|string> (required, 1..7 items, same size as race_ids;
+//           each item non-empty map <= 16 keys or non-empty string <= 512 chars)
+//   - combos: int (required, 1..100000)
+//   - unit_tl: number (required, 0..10000)
+//   - cost_tl: number (required, 0..500000)
+//   - hit_prob: null | number (required key; null or 0..1)
+//   - created_at: timestamp (required, must equal server request.time)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the request has a valid Firebase Auth token
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if the signed-in user matches the target UID
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Check if the signed-in user is allowlisted and active in members/{uid}.
+    // Blocks rogue self-registered Email/Password accounts and deactivated users.
+    function isActiveMember() {
+      return isAuthenticated() &&
+        exists(/databases/$(database)/documents/members/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/members/$(request.auth.uid)).data.get('active', false) == true;
+    }
+
+    // Verify UID field in payload matches the authenticated user on create
+    function uidUnchanged() {
+      return 'uid' in request.resource.data &&
+        request.resource.data.uid == request.auth.uid;
+    }
+
+    // Validate required fields exist on the incoming document
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    // Validate no extraneous fields exist on the incoming document
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    // Validate a string value's type and character length bounds
+    function isValidString(val, minLen, maxLen) {
+      return val is string &&
+        val.size() >= minLen &&
+        val.size() <= maxLen;
+    }
+
+    // Validate strict YYYY-MM-DD calendar date format (01..12 month, 01..31 day)
+    function isValidIsoDate(val) {
+      return val is string &&
+        val.size() == 10 &&
+        val.matches('^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$');
+    }
+
+    // Validate empty string or 24-hour HH:MM post time
+    function isValidTimeHHMM(val) {
+      return val is string &&
+        (val == '' || (val.size() == 5 && val.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$')));
+    }
+
+    // Validate coupon document ID length
+    function isValidCouponId(couponId) {
+      return couponId is string &&
+        couponId.size() >= 1 &&
+        couponId.size() <= 128;
+    }
+
+    // Validate a single race_ids list element (short-circuits when out of bounds)
+    function isValidRaceIdItem(raceIds, idx) {
+      return idx >= raceIds.size() || (
+        raceIds[idx] is string &&
+        raceIds[idx].size() >= 1 &&
+        raceIds[idx].size() <= 64
+      );
+    }
+
+    // Validate race_ids list (1..7 bounded strings)
+    function isValidRaceIds(raceIds) {
+      return raceIds is list &&
+        raceIds.size() >= 1 &&
+        raceIds.size() <= 7 &&
+        isValidRaceIdItem(raceIds, 0) &&
+        isValidRaceIdItem(raceIds, 1) &&
+        isValidRaceIdItem(raceIds, 2) &&
+        isValidRaceIdItem(raceIds, 3) &&
+        isValidRaceIdItem(raceIds, 4) &&
+        isValidRaceIdItem(raceIds, 5) &&
+        isValidRaceIdItem(raceIds, 6);
+    }
+
+    // Validate a single legs list element (bounded non-empty map or string;
+    // Firestore forbids nested lists directly inside lists)
+    function isValidLegItem(legs, idx) {
+      return idx >= legs.size() || (
+        (legs[idx] is map && legs[idx].size() >= 1 && legs[idx].size() <= 16) ||
+        (legs[idx] is string && legs[idx].size() >= 1 && legs[idx].size() <= 512)
+      );
+    }
+
+    // Validate legs list (1..7 bounded items)
+    function isValidLegs(legs) {
+      return legs is list &&
+        legs.size() >= 1 &&
+        legs.size() <= 7 &&
+        isValidLegItem(legs, 0) &&
+        isValidLegItem(legs, 1) &&
+        isValidLegItem(legs, 2) &&
+        isValidLegItem(legs, 3) &&
+        isValidLegItem(legs, 4) &&
+        isValidLegItem(legs, 5) &&
+        isValidLegItem(legs, 6);
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    function isValidCoupon(data, expectedUid) {
+      let allowedFields = [
+        'uid', 'date', 'kind', 'title', 'note', 'city', 'bet_name',
+        'strategy', 'first_post', 'race_ids', 'legs', 'combos',
+        'unit_tl', 'cost_tl', 'hit_prob', 'created_at'
+      ];
+
+      return hasOnlyAllowedFields(data, allowedFields) &&
+        hasRequiredFields(data, allowedFields) &&
+        uidUnchanged() &&
+        data.uid is string &&
+        data.uid == expectedUid &&
+        isValidIsoDate(data.date) &&
+        data.kind is string &&
+        data.kind in ['altili', 'g3', 'g4', 'g5', 'g7', 'p7', 'single'] &&
+        isValidString(data.title, 1, 120) &&
+        isValidString(data.note, 0, 200) &&
+        isValidString(data.city, 1, 40) &&
+        isValidString(data.bet_name, 1, 40) &&
+        data.strategy is string &&
+        data.strategy in ['model', 'agf', 'surpriz', 'sigorta', 'manual'] &&
+        isValidTimeHHMM(data.first_post) &&
+        isValidRaceIds(data.race_ids) &&
+        isValidLegs(data.legs) &&
+        data.legs.size() == data.race_ids.size() &&
+        data.combos is int &&
+        data.combos >= 1 &&
+        data.combos <= 100000 &&
+        data.unit_tl is number &&
+        data.unit_tl >= 0 &&
+        data.unit_tl <= 10000 &&
+        data.cost_tl is number &&
+        data.cost_tl >= 0 &&
+        data.cost_tl <= 500000 &&
+        (data.hit_prob == null || (data.hit_prob is number && data.hit_prob >= 0 && data.hit_prob <= 1)) &&
+        data.created_at is timestamp &&
+        data.created_at == request.time;
+    }
+
+    // ===============================================================
+    // Default Deny Catch-All
+    // ===============================================================
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // Admin-SDK-managed active-member allowlist (contains PII: email, name).
+    // Signed-in users may only get their own membership document by exact UID.
+    match /members/{uid} {
+      allow get: if isOwner(uid);
+      allow list: if false;
+      allow create, update, delete: if false;
+    }
+
+    // Admin-SDK-published latest feed. Active members may only get 'latest'.
+    match /feeds/{feedId} {
+      allow get: if isActiveMember() && feedId == 'latest';
+      allow list: if false;
+      allow create, update, delete: if false;
+    }
+
+    // Admin-SDK-published daily race/prediction documents keyed by YYYY-MM-DD.
+    match /days/{dateId} {
+      allow get: if isActiveMember() && isValidIsoDate(dateId);
+      allow list: if false;
+      allow create, update, delete: if false;
+    }
+
+    // Parent user namespace (no client access on users/{uid} doc itself).
+    match /users/{uid} {
+      allow read, write: if false;
+
+      // Private per-user saved coupons (immutable after creation).
+      match /coupons/{couponId} {
+        allow read: if isActiveMember() && isOwner(uid);
+        allow create: if isActiveMember() &&
+          isOwner(uid) &&
+          isValidCouponId(couponId) &&
+          isValidCoupon(request.resource.data, uid);
+        allow update: if false;
+        allow delete: if isActiveMember() && isOwner(uid);
+      }
+    }
+  }
+}

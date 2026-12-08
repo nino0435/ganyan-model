@@ -1,0 +1,421 @@
+/**
+ * Saf kupon dağıtım, çoklu strateji üretim ve sonuç hesaplama modülü (DOM/Firebase bağımsız).
+ * Python ganyan/allocator.py::allocate_coupon_a ile aynı açgözlü log-olasılık/maliyet oranını uygular.
+ */
+
+function prod(arr) {
+  let r = 1;
+  for (const v of arr) r *= v;
+  return r;
+}
+
+/**
+ * Bir ayaktaki koşan atları stratejiye göre skorlar ve normalize eder.
+ * runners: [{ n, name, p, agf, out }]
+ * strategy: "model" | "agf" | "surpriz" | "sigorta"
+ * avoidFirstSet: Set<number> (sigorta stratejisinde önceki kuponda tek bırakılan atları çeşitlendirmek için)
+ */
+export function scoreLegRunners(runners, strategy = "model", avoidFirstSet = null) {
+  const active = (runners || []).filter((r) => !r.out);
+  if (!active.length) return { items: [], fallbackAgf: false };
+
+  const hasModel = active.some((r) => typeof r.p === "number" && r.p > 0);
+  const hasAgf = active.some((r) => typeof r.agf === "number" && r.agf > 0);
+
+  const rawP = active.map((r) => (typeof r.p === "number" && r.p > 0 ? r.p : 0));
+  const sumP = rawP.reduce((a, b) => a + b, 0);
+  const rawA = active.map((r) => (typeof r.agf === "number" && r.agf > 0 ? r.agf : 0));
+  const sumA = rawA.reduce((a, b) => a + b, 0);
+
+  const fallbackAgf = strategy !== "agf" && !hasModel;
+
+  const items = active.map((r, idx) => {
+    const pNorm = sumP > 0 ? rawP[idx] / sumP : sumA > 0 ? rawA[idx] / sumA : 1 / active.length;
+    const aNorm = sumA > 0 ? rawA[idx] / sumA : 1 / active.length;
+    let score = pNorm;
+    if (strategy === "agf") {
+      score = aNorm;
+    } else if (strategy === "surpriz") {
+      // Modelin AGF'den belirgin yüksek gördüğü (p/agf > 1) atları öne çeker
+      const ratio = pNorm / Math.max(aNorm, 0.025);
+      score = pNorm * Math.pow(Math.min(ratio, 4.0), 0.75);
+    } else if (strategy === "sigorta") {
+      // Önceki kuponda tek/favori bırakılan atın ağırlığını hafif kısıp 2.-4. seçenekleri öne taşır
+      score = avoidFirstSet && avoidFirstSet.has(r.n) ? pNorm * 0.45 : pNorm;
+    }
+    return { n: r.n, name: r.name || "", p: pNorm, agf: aNorm, score };
+  });
+
+  items.sort((a, b) => b.score - a.score || a.n - b.n);
+  return { items, fallbackAgf };
+}
+
+/**
+ * Tek kupon için bütçe altında en yüksek log-kazanma/maliyet oranıyla at seçimi.
+ * legsRunners: Array<Array<{ n, name, p, agf, out }>>
+ * opts: { budgetTl, unitTl, strategy, minPerLeg, avoidSets }
+ */
+export function allocateCoupon(legsRunners, {
+  budgetTl = 200,
+  unitTl = 1.25,
+  strategy = "model",
+  minPerLeg = null,
+  avoidSets = null,
+} = {}) {
+  const nLegs = legsRunners.length;
+  if (!nLegs || budgetTl < unitTl - 1e-9) {
+    return { selected: [], k: [], combos: 0, cost: 0, hitProb: 0, fallbackAgf: false };
+  }
+
+  let anyFallback = false;
+  const scoredLegs = legsRunners.map((runners, j) => {
+    const { items, fallbackAgf } = scoreLegRunners(runners, strategy, avoidSets ? avoidSets[j] : null);
+    if (fallbackAgf) anyFallback = true;
+    return items;
+  });
+
+  if (scoredLegs.some((l) => l.length === 0)) {
+    return { selected: [], k: [], combos: 0, cost: 0, hitProb: 0, fallbackAgf: anyFallback };
+  }
+
+  const k = scoredLegs.map((leg, j) => {
+    const want = minPerLeg && minPerLeg[j] ? minPerLeg[j] : 1;
+    return Math.min(Math.max(1, want), leg.length);
+  });
+  // Eğer başlangıç k çarpımı bütçeyi aşıyorsa 1'e çek
+  if (unitTl * prod(k) > budgetTl + 1e-9) {
+    for (let j = 0; j < nLegs; j++) k[j] = 1;
+  }
+
+  const S = scoredLegs.map((leg, j) => leg.slice(0, k[j]).reduce((acc, it) => acc + it.score, 0));
+
+  while (true) {
+    const curCombos = prod(k);
+    let bestJ = -1;
+    let bestRatio = -1;
+
+    for (let j = 0; j < nLegs; j++) {
+      const kj = k[j];
+      if (kj >= scoredLegs[j].length) continue;
+      const newCombos = (curCombos / kj) * (kj + 1);
+      if (unitTl * newCombos > budgetTl + 1e-9) continue;
+      const nextScore = scoredLegs[j][kj].score;
+      if (nextScore <= 0) continue;
+      const sj = Math.max(S[j], 1e-15);
+      const gain = Math.log(sj + nextScore) - Math.log(sj);
+      const costDelta = Math.log((kj + 1) / kj);
+      const ratio = gain / costDelta;
+      if (ratio > bestRatio + 1e-15) {
+        bestRatio = ratio;
+        bestJ = j;
+      }
+    }
+    if (bestJ < 0) break;
+    S[bestJ] += scoredLegs[bestJ][k[bestJ]].score;
+    k[bestJ] += 1;
+  }
+
+  const selected = scoredLegs.map((leg, j) => leg.slice(0, k[j]).map((it) => it.n));
+  const combos = prod(k);
+  const cost = Math.round(unitTl * combos * 100) / 100;
+  // Gerçek model olasılıklarıyla beklenen tutturma ihtimali
+  let hitProb = 1.0;
+  for (let j = 0; j < nLegs; j++) {
+    const legP = scoredLegs[j].slice(0, k[j]).reduce((acc, it) => acc + it.p, 0);
+    hitProb *= Math.min(Math.max(legP, 0), 1);
+  }
+  return { selected, k, combos, cost, hitProb, fallbackAgf: anyFallback };
+}
+
+/**
+ * Bir kupon için seçilen atların gerçek model tutma ihtimalini hesaplar (elle düzenleme sonrası canlı güncelleme).
+ */
+export function computeHitProb(legsRunners, selectedLegs, isPlace7 = false) {
+  if (!legsRunners.length || legsRunners.length !== selectedLegs.length) return null;
+  let prob = 1.0;
+  let hasAny = false;
+  for (let j = 0; j < legsRunners.length; j++) {
+    const active = (legsRunners[j] || []).filter((r) => !r.out);
+    if (!active.length) return null;
+    const sumP = active.reduce((a, r) => a + (r.p > 0 ? r.p : 0), 0);
+    const sumA = active.reduce((a, r) => a + (r.agf > 0 ? r.agf : 0), 0);
+    if (sumP > 0 || sumA > 0) hasAny = true;
+    const pMap = new Map();
+    for (const r of active) {
+      const val = sumP > 0 ? (r.p > 0 ? r.p : 0) / sumP : sumA > 0 ? (r.agf > 0 ? r.agf : 0) / sumA : 1 / active.length;
+      pMap.set(r.n, val);
+    }
+    const sel = selectedLegs[j] || [];
+    if (!sel.length) return 0;
+    let legProb = 0;
+    if (isPlace7) {
+      // 7'li plase: seçilenlerden en az birinin ilk 2'ye girme yaklaşık ihtimali (Harville)
+      const pSel = sel.reduce((a, n) => a + (pMap.get(n) || 0), 0);
+      const pOut = Math.max(0, 1 - pSel);
+      // 1 - P(1. dışarıda VE 2. dışarıda)
+      legProb = 1 - pOut * (pOut > 1e-6 ? Math.max(0, pOut - 0.12) / Math.max(1 - 0.12, 1e-6) : 0);
+    } else {
+      legProb = sel.reduce((a, n) => a + (pMap.get(n) || 0), 0);
+    }
+    prob *= Math.min(Math.max(legProb, 0), 1);
+  }
+  return hasAny ? prob : null;
+}
+
+/**
+ * 1, 2 veya 3 farklı kupon (ya da 200/300/500 paket) üretir.
+ */
+export function generateCouponPlan(legsRunners, {
+  mode = "single",   // "single" | "multi2" | "multi3" | "tiers"
+  budgetTl = 200,
+  unitTl = 1.25,
+  strategy = "model",
+} = {}) {
+  if (mode === "tiers") {
+    return [200, 300, 500].map((b) => {
+      const c = allocateCoupon(legsRunners, { budgetTl: b, unitTl, strategy });
+      return { ...c, targetBudget: b, strategy, label: `${b} TL (${strategyLabel(strategy)})` };
+    });
+  }
+  if (mode === "multi2") {
+    const b1 = Math.max(unitTl, Math.round(budgetTl * 0.6));
+    const b2 = Math.max(unitTl, Math.round(budgetTl - b1));
+    const c1 = allocateCoupon(legsRunners, { budgetTl: b1, unitTl, strategy: "model" });
+    // 2. kupon: 1. kuponda tek kalan ayakları sigortalar + sürpriz ağırlıkla ayrışır
+    const avoid = c1.selected.map((s) => (s.length === 1 ? new Set(s) : new Set()));
+    const min2 = c1.selected.map((s) => (s.length === 1 ? 2 : 1));
+    const c2 = allocateCoupon(legsRunners, {
+      budgetTl: b2, unitTl, strategy: "sigorta", minPerLeg: min2, avoidSets: avoid,
+    });
+    return [
+      { ...c1, targetBudget: b1, strategy: "model", label: `Ana Kupon (${b1} TL)` },
+      { ...c2, targetBudget: b2, strategy: "sigorta", label: `Sigorta Kuponu (${b2} TL)` },
+    ];
+  }
+  if (mode === "multi3") {
+    const b1 = Math.max(unitTl, Math.round(budgetTl * 0.45));
+    const b2 = Math.max(unitTl, Math.round(budgetTl * 0.30));
+    const b3 = Math.max(unitTl, Math.round(budgetTl - b1 - b2));
+    const c1 = allocateCoupon(legsRunners, { budgetTl: b1, unitTl, strategy: "model" });
+    const avoid = c1.selected.map((s) => (s.length === 1 ? new Set(s) : new Set()));
+    const min2 = c1.selected.map((s) => (s.length === 1 ? 2 : 1));
+    const c2 = allocateCoupon(legsRunners, {
+      budgetTl: b2, unitTl, strategy: "sigorta", minPerLeg: min2, avoidSets: avoid,
+    });
+    const c3 = allocateCoupon(legsRunners, { budgetTl: b3, unitTl, strategy: "surpriz" });
+    return [
+      { ...c1, targetBudget: b1, strategy: "model", label: `Ana Kupon (${b1} TL)` },
+      { ...c2, targetBudget: b2, strategy: "sigorta", label: `Sigorta Kuponu (${b2} TL)` },
+      { ...c3, targetBudget: b3, strategy: "surpriz", label: `Sürpriz / Değer (${b3} TL)` },
+    ];
+  }
+  const c = allocateCoupon(legsRunners, { budgetTl, unitTl, strategy });
+  return [{ ...c, targetBudget: budgetTl, strategy, label: `${Math.round(budgetTl)} TL (${strategyLabel(strategy)})` }];
+}
+
+export function strategyLabel(s) {
+  return ({
+    model: "Model V10",
+    agf: "AGF",
+    surpriz: "Sürpriz",
+    sigorta: "Sigorta",
+    manual: "Elle",
+  })[s] || s;
+}
+
+function parseComboSets(str) {
+  return String(str).split("/").map((part) => new Set(part.split(",").map((x) => parseInt(x.trim(), 10)).filter((n) => !Number.isNaN(n))));
+}
+
+function permute3(arr) {
+  const [a, b, c] = arr;
+  return [[a, b, c], [a, c, b], [b, a, c], [b, c, a], [c, a, b], [c, b, a]];
+}
+
+/**
+ * Kayıtlı kullanıcı kuponunu gün sonuçlarına (days/{date}) göre değerlendirir.
+ * coupon: { date, kind, city, bet_name, first_post, race_ids, legs: [{race_id, no, horses}], combos, unit_tl, cost_tl, created_at_ms }
+ * dayRes: { date, races: {rid: {status, finish, scratched, ganyan}}, altili: [...], bets: {rid: {betName: [[combo, pay]]}} }
+ */
+export function evaluateSavedCoupon(coupon, dayRes) {
+  const legs = coupon.legs || [];
+  const rids = coupon.race_ids || legs.map((l) => l.race_id);
+  const late = isSavedLate(coupon);
+
+  if (!dayRes || !dayRes.races) {
+    return { hits: legs.map(() => null), status: "pending", payout: null, net: null, late };
+  }
+
+  const topN = coupon.kind === "p7" ? 2 : 1;
+  const hits = legs.map((leg, idx) => {
+    const rid = leg.race_id || rids[idx];
+    const r = dayRes.races[rid];
+    if (!r || r.status !== "result" || !r.finish || !r.finish.length) return null;
+    const winners = new Set(r.finish.slice(0, topN));
+    return (leg.horses || []).some((h) => winners.has(h));
+  });
+
+  // Tekil bahisler (GANYAN, PLASE, İKİLİ, SIRALI İKİLİ, ÜÇLÜ BAHİS)
+  if (coupon.kind === "single") {
+    const rid = rids[0];
+    const r = dayRes.races[rid];
+    if (!r) return { hits: [null], status: "pending", payout: null, net: null, late };
+    if (r.status === "cancelled") return { hits: [null], status: "void", payout: null, net: null, late };
+    if (r.status !== "result" || !r.finish || !r.finish.length) {
+      return { hits: [null], status: "pending", payout: null, net: null, late };
+    }
+    const sel = (legs[0]?.horses || []).map(Number);
+    const betName = coupon.bet_name;
+    const stake = Number(coupon.cost_tl || 0);
+    if (betName === "GANYAN") {
+      const scr = new Set(r.scratched || []);
+      if (sel.length === 1 && scr.has(sel[0])) {
+        return { hits: [null], status: "void", payout: null, net: null, late };
+      }
+      const winHorse = r.finish[0];
+      const hit = sel.includes(winHorse);
+      const odds = Number((r.ganyan || {})[String(winHorse)] || 0);
+      const perHorse = sel.length ? stake / sel.length : 0;
+      const payout = hit ? round2(perHorse * odds) : 0;
+      return { hits: [hit], status: hit ? "win" : "lose", payout, net: round2(payout - stake), late };
+    }
+    const rows = ((dayRes.bets || {})[rid] || {})[betName] || [];
+    if (!rows.length) {
+      return { hits: [null], status: "void", payout: null, net: null, late };
+    }
+    let gotUnit = 0;
+    let combosCount = 1;
+    let unitDiv = 1;
+    if (betName === "PLASE") {
+      combosCount = Math.max(1, sel.length);
+      for (const h of sel) {
+        for (const [cStr, pay] of rows) {
+          const sets = parseComboSets(cStr);
+          if (sets.length === 1 && sets[0].has(h)) gotUnit += pay;
+        }
+      }
+    } else if (betName === "İKİLİ" && sel.length >= 2) {
+      const pair = [sel[0], sel[1]].sort((a, b) => a - b);
+      for (const [cStr, pay] of rows) {
+        const sets = parseComboSets(cStr);
+        if (sets.length === 2 && ((sets[0].has(pair[0]) && sets[1].has(pair[1])) || (sets[0].has(pair[1]) && sets[1].has(pair[0])))) {
+          gotUnit += pay;
+        }
+      }
+    } else if (betName === "SIRALI İKİLİ" && sel.length >= 2) {
+      for (const [cStr, pay] of rows) {
+        const sets = parseComboSets(cStr);
+        if (sets.length === 2 && sets[0].has(sel[0]) && sets[1].has(sel[1])) gotUnit += pay;
+      }
+    } else if (betName === "ÜÇLÜ BAHİS" && sel.length >= 3) {
+      combosCount = 6;
+      unitDiv = 2.0;
+      for (const order of permute3(sel)) {
+        for (const [cStr, pay] of rows) {
+          const sets = parseComboSets(cStr);
+          if (sets.length === 3 && sets[0].has(order[0]) && sets[1].has(order[1]) && sets[2].has(order[2])) {
+            gotUnit += pay;
+          }
+        }
+      }
+    }
+    const hit = gotUnit > 0;
+    const payout = hit ? round2((stake / combosCount) * (gotUnit / unitDiv)) : 0;
+    return { hits: [hit], status: hit ? "win" : "lose", payout, net: round2(payout - stake), late };
+  }
+
+  // Çok ayaklı kuponlar (Altılı + 3'lü/4'lü/5'li/7'li Ganyan, 7'li Plase)
+  const lastRid = rids[rids.length - 1];
+  const lastRace = dayRes.races[lastRid];
+  if (lastRace && lastRace.status === "cancelled") {
+    return { hits, status: "void", payout: null, net: null, late };
+  }
+
+  // Herhangi bir ayak kaybedildiyse kupon kesin tutmadı (son ayağı beklemeden de gösterilebilir,
+  // ancak resmî kapanış son ayak bitince veya tutmayan ayak kesinleşince)
+  const anyMiss = hits.some((h) => h === false);
+  const allDecided = hits.length > 0 && hits.every((h) => h !== null);
+
+  if (coupon.kind === "altili") {
+    const startNo = legs[0]?.no;
+    const alt = (dayRes.altili || []).find((a) => a.city === coupon.city && a.start === startNo);
+    if (alt && Array.isArray(alt.legs) && alt.legs.length === 6) {
+      const win = alt.legs.every((winArr, i) => {
+        const wSet = new Set(winArr);
+        return (legs[i]?.horses || []).some((h) => wSet.has(h));
+      });
+      const pay = win ? round2(Number(alt.payout || 0)) : 0;
+      const stake = Number(coupon.cost_tl || 0);
+      return { hits, status: win ? "win" : "lose", payout: pay, net: round2(pay - stake), late };
+    }
+    if (anyMiss && allDecided) {
+      const stake = Number(coupon.cost_tl || 0);
+      return { hits, status: "lose", payout: 0, net: round2(-stake), late };
+    }
+    return { hits, status: "pending", payout: null, net: null, late };
+  }
+
+  // g3 / g4 / g5 / g7 / p7 — ödeme son ayağın bets tablosunda
+  if (!allDecided) {
+    return { hits, status: "pending", payout: null, net: null, late };
+  }
+  const rows = ((dayRes.bets || {})[lastRid] || {})[coupon.bet_name] || [];
+  const stake = Number(coupon.cost_tl || 0);
+  if (!rows.length) {
+    if (anyMiss) return { hits, status: "lose", payout: 0, net: round2(-stake), late };
+    return { hits, status: "pending", payout: null, net: null, late };
+  }
+  let got = 0;
+  for (const [cStr, pay] of rows) {
+    const sets = parseComboSets(cStr);
+    if (sets.length === legs.length && sets.every((wSet, i) => (legs[i]?.horses || []).some((h) => wSet.has(h)))) {
+      got += pay;
+    }
+  }
+  const win = got > 0;
+  const payout = win ? round2(got) : 0;
+  return { hits, status: win ? "win" : "lose", payout, net: round2(payout - stake), late };
+}
+
+export function isSavedLate(coupon) {
+  if (!coupon.first_post || !coupon.date || !coupon.created_at_ms) return false;
+  const postMs = Date.parse(`${coupon.date}T${coupon.first_post}:00+03:00`);
+  if (Number.isNaN(postMs)) return false;
+  return coupon.created_at_ms > postMs;
+}
+
+export function buildPersonalKarne(coupons, dayResultsByDate) {
+  const total = { n: 0, hit: 0, wait: 0, stake: 0, ret: 0, net: 0 };
+  const byDay = new Map();
+  for (const c of coupons) {
+    const ev = evaluateSavedCoupon(c, dayResultsByDate[c.date]);
+    const day = byDay.get(c.date) || { date: c.date, n: 0, hit: 0, wait: 0, stake: 0, ret: 0, net: 0 };
+    byDay.set(c.date, day);
+    if (ev.status === "void") continue;
+    if (ev.status === "pending") {
+      total.wait += 1;
+      day.wait += 1;
+      continue;
+    }
+    const stake = Number(c.cost_tl || 0);
+    const ret = Number(ev.payout || 0);
+    total.n += 1;
+    day.n += 1;
+    if (ev.status === "win") {
+      total.hit += 1;
+      day.hit += 1;
+    }
+    total.stake = round2(total.stake + stake);
+    total.ret = round2(total.ret + ret);
+    total.net = round2(total.ret - total.stake);
+    day.stake = round2(day.stake + stake);
+    day.ret = round2(day.ret + ret);
+    day.net = round2(day.ret - day.stake);
+  }
+  const days = [...byDay.values()].sort((a, b) => b.date.localeCompare(a.date));
+  return { total, days };
+}
+
+function round2(n) {
+  return Math.round(n * 100) / 100;
+}
