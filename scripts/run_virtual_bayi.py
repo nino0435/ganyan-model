@@ -421,6 +421,12 @@ def cmd_place_live(args, now=None):
                 continue
             if not post.get(race.rid) or f"{args.date}T{post[race.rid]}:00+03:00" <= now_iso:
                 continue                                  # başlamış koşuya sonradan tavsiye yazılmaz
+            # Canlı ganyan havuzu koşuya ~7 dk kala sığ olabildiğinden, piyasa favorisi
+            # kıyasları (Temkinli Tarık, Bitik Bilal) sığ oran gürültüsü yerine AGF 1. favorisini alır.
+            agf_race = DayRace(
+                race.rid, race.prog, race.p, race.agfp,
+                [0.70 / max(float(x), 0.003) if x == x else float("nan") for x in race.agfp],
+            )
             picks = []
             for name, _kind, fn, bet_type in PERSONAS:
                 if bet_type not in LIVE_BET_TYPES:
@@ -431,7 +437,8 @@ def cmd_place_live(args, now=None):
                 ).fetchone()[0] >= LIVE_BITIK_RACES:
                     continue
                 extra = {"seed": zlib.crc32(race.rid.encode())} if name == "Rastgele Remzi" else {}
-                picks += fn([race], **extra)
+                r_use = agf_race if name in ("Temkinli Tarık", "Bitik Bilal") else race
+                picks += fn([r_use], **extra)
             total += _insert_picks(state_conn, track, picks, now_iso, replace=False)
         print(f"[virtual_bayi] place-live: {total} yeni bahis ({track})")
     finally:

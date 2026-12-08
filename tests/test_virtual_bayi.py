@@ -1289,3 +1289,38 @@ def test_page_runners_pools_and_day_results_data(tmp_path):
     assert ru["s6"] == "K1K2Ç3" and ru["kgs"] == 14 and ru["g"] == 2.75
 
 
+def test_place_live_temkinli_and_bitik_use_agf_favorite_not_thin_live_odds(tmp_path):
+    """Canlı izde sığ ganyan havuzu gürültüsü yerine AGF 1. favorisi seçilir (Cesur Cemal canlı oranı korur)."""
+    import datetime
+    from types import SimpleNamespace
+    from scripts.forward_v5 import PREDICTIONS_V5_SQL
+
+    date = "2026-07-02"
+    rid = f"{date}_Adana_1"
+    main = sqlite3.connect(str(tmp_path / "main.db"))
+    _main_db().backup(main)
+    _add_race(main, rid, date, "Adana", 1, "14:00", "scheduled",
+              [(1, "h1", None, None, 0), (2, "h2", None, None, 0), (3, "h3", None, None, 0)])
+    # #1 gerçek AGF 1. favorisi (%60), #2 sığ havuzda geçici en düşük canlı ganyan (1.50), #3 sürpriz (12.0)
+    for pno, agf, gl in ((1, 60.0, 3.5), (2, 10.0, 1.5), (3, 30.0, 12.0)):
+        _add_snap(main, rid, pno, f"{date}T13:50:00+03:00", agf, gl)
+    state = sqlite3.connect(str(tmp_path / "state.db"))
+    state.execute(PREDICTIONS_V5_SQL)
+    for pno, p in ((1, 0.50), (2, 0.20), (3, 0.30)):
+        state.execute(
+            "INSERT INTO predictions_v5 (race_id, prog_no, model_version, created_at, p_win) VALUES (?,?,?,?,?)",
+            (rid, pno, "v10_hlb", f"{date}T13:52:00+03:00", p),
+        )
+    state.commit()
+
+    args = SimpleNamespace(date=date, main_db=str(tmp_path / "main.db"), state_db=str(tmp_path / "state.db"))
+    vb.cmd_place_live(args, now=datetime.datetime.fromisoformat(f"{date}T13:53:00+03:00"))
+    by_p = dict(state.execute(
+        "SELECT persona, combo FROM vb_bets WHERE track = 'C_canli_v10' AND race_id = ?", (rid,)
+    ).fetchall())
+    assert by_p["Temkinli Tarık"] == "[1]"
+    assert by_p["Bitik Bilal"] == "[1]"
+    assert by_p["Cesur Cemal"] == "[3]"
+
+
+
