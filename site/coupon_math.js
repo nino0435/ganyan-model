@@ -416,6 +416,113 @@ export function buildPersonalKarne(coupons, dayResultsByDate) {
   return { total, days };
 }
 
+function istanbulDateStr(ms) {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Istanbul" }).format(new Date(ms));
+}
+
+function isoWeekMondayStr(dateStr) {
+  // dateStr: YYYY-MM-DD -> haftanın Pazartesi günü (YYYY-MM-DD)
+  const [y, m, d] = dateStr.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  const dow = (dt.getUTCDay() + 6) % 7; // Pzt=0 ... Paz=6
+  dt.setUTCDate(dt.getUTCDate() - dow);
+  return dt.toISOString().slice(0, 10);
+}
+
+/**
+ * Üyenin sanal kasa bakiyesini ve günlük / haftalık / aylık / yıllık harcama durumunu hesaplar.
+ * Bekleyen kuponlar anında bakiyeden ve dönem limitinden düşülür; iptal/void kuponlar iade sayılır;
+ * sonuçlanan tutmuş kuponların resmî ikramiyesi bakiyeye eklenir.
+ */
+export function computeWalletStatus(member, coupons, dayResultsByDate, nowMs = Date.now()) {
+  const unlimited = Boolean(member?.wallet_unlimited);
+  const granted = Number(member?.wallet_granted_tl ?? 0);
+  const rawLim = member?.limits || {};
+  const normLim = (v) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null);
+  const limits = {
+    daily: normLim(rawLim.daily),
+    weekly: normLim(rawLim.weekly),
+    monthly: normLim(rawLim.monthly),
+    yearly: normLim(rawLim.yearly),
+  };
+
+  const todayStr = istanbulDateStr(nowMs);
+  const weekStartStr = isoWeekMondayStr(todayStr);
+  const monthPrefix = todayStr.slice(0, 7);
+  const yearPrefix = todayStr.slice(0, 4);
+
+  let spentAll = 0;
+  let pendingStake = 0;
+  let returnedAll = 0;
+  const spent = { daily: 0, weekly: 0, monthly: 0, yearly: 0 };
+
+  for (const c of coupons || []) {
+    const ev = evaluateSavedCoupon(c, (dayResultsByDate || {})[c.date]);
+    if (ev.status === "void") continue;
+    const cost = Math.max(0, Number(c.cost_tl || 0));
+    spentAll += cost;
+    if (ev.status === "pending") pendingStake += cost;
+    if (ev.status === "win") returnedAll += Math.max(0, Number(ev.payout || 0));
+
+    // Harcama döneminin tarihi: kuponun kaydedildiği İstanbul günü (yoksa kupon tarihi)
+    const txDay = c.created_at_ms ? istanbulDateStr(c.created_at_ms) : String(c.date || "");
+    if (txDay === todayStr) spent.daily += cost;
+    if (txDay >= weekStartStr && txDay <= todayStr) spent.weekly += cost;
+    if (txDay.startsWith(monthPrefix)) spent.monthly += cost;
+    if (txDay.startsWith(yearPrefix)) spent.yearly += cost;
+  }
+
+  spentAll = round2(spentAll);
+  pendingStake = round2(pendingStake);
+  returnedAll = round2(returnedAll);
+  for (const k of Object.keys(spent)) spent[k] = round2(spent[k]);
+
+  const balance = unlimited ? null : round2(granted - spentAll + returnedAll);
+  const remaining = {
+    daily: limits.daily == null ? null : round2(Math.max(0, limits.daily - spent.daily)),
+    weekly: limits.weekly == null ? null : round2(Math.max(0, limits.weekly - spent.weekly)),
+    monthly: limits.monthly == null ? null : round2(Math.max(0, limits.monthly - spent.monthly)),
+    yearly: limits.yearly == null ? null : round2(Math.max(0, limits.yearly - spent.yearly)),
+  };
+
+  return { unlimited, granted, spentAll, pendingStake, returnedAll, balance, limits, spent, remaining, todayStr };
+}
+
+const PERIOD_TR = {
+  daily: "Günlük",
+  weekly: "Haftalık",
+  monthly: "Aylık",
+  yearly: "Yıllık",
+};
+
+/**
+ * Yeni bir kuponun (costTl) üyenin mevcut bakiyesi ve dönem limitlerine uyup uymadığını kontrol eder.
+ */
+export function checkCouponAffordability(wallet, costTl) {
+  const cost = Number(costTl || 0);
+  if (!Number.isFinite(cost) || cost <= 0) {
+    return { ok: false, reason: "Kupon tutarı geçersiz." };
+  }
+  if (!wallet) return { ok: true, reason: "" };
+  if (!wallet.unlimited && cost > wallet.balance + 1e-6) {
+    return {
+      ok: false,
+      reason: `Yetersiz kasa bakiyesi (kalan ${wallet.balance.toFixed(2)} TL, kupon ${cost.toFixed(2)} TL).`,
+    };
+  }
+  for (const k of ["daily", "weekly", "monthly", "yearly"]) {
+    const lim = wallet.limits?.[k];
+    if (lim != null && wallet.spent[k] + cost > lim + 1e-6) {
+      const rem = wallet.remaining[k];
+      return {
+        ok: false,
+        reason: `${PERIOD_TR[k]} harcama limitiniz aşılıyor (kalan ${rem.toFixed(2)} / ${lim.toFixed(2)} TL).`,
+      };
+    }
+  }
+  return { ok: true, reason: "" };
+}
+
 function round2(n) {
   return Math.round(n * 100) / 100;
 }

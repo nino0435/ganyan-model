@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import {
   allocateCoupon,
   buildPersonalKarne,
+  checkCouponAffordability,
   computeHitProb,
+  computeWalletStatus,
   evaluateSavedCoupon,
   generateCouponPlan,
 } from "../site/coupon_math.js";
@@ -123,3 +125,68 @@ test("evaluateSavedCoupon and buildPersonalKarne settle altili, multi, and singl
   assert.equal(karne.total.ret, 2630.5);
   assert.equal(karne.total.net, 2516.5);
 });
+
+test("computeWalletStatus & checkCouponAffordability enforce balance and daily/weekly/monthly/yearly limits", () => {
+  const nowMs = Date.parse("2026-12-08T12:00:00+03:00"); // Salı
+  const dayRes = {
+    "2026-12-07": {
+      races: { "2026-12-07_Bursa_1": { status: "result", finish: [1], scratched: [], ganyan: { "1": 3.0 } } },
+      altili: [], bets: {},
+    },
+    "2026-12-08": {
+      races: { "2026-12-08_Bursa_1": { status: "scheduled", finish: [], scratched: [], ganyan: {} } },
+      altili: [], bets: {},
+    },
+  };
+  const coupons = [
+    // Dün (Pzt, aynı hafta/ay/yıl): 100 TL oynandı, 300 TL kazandı (+200 net)
+    {
+      date: "2026-12-07", kind: "single", bet_name: "GANYAN", cost_tl: 100,
+      race_ids: ["2026-12-07_Bursa_1"], legs: [{ race_id: "2026-12-07_Bursa_1", no: 1, horses: [1] }],
+      created_at_ms: Date.parse("2026-12-07T11:00:00+03:00"),
+    },
+    // Bugün (Salı, bekliyor): 200 TL rezerve
+    {
+      date: "2026-12-08", kind: "single", bet_name: "GANYAN", cost_tl: 200,
+      race_ids: ["2026-12-08_Bursa_1"], legs: [{ race_id: "2026-12-08_Bursa_1", no: 1, horses: [2] }],
+      created_at_ms: Date.parse("2026-12-08T10:00:00+03:00"),
+    },
+    // Geçen hafta (aynı ay/yıl): 150 TL (sonuçsuz, bekliyor)
+    {
+      date: "2026-12-02", kind: "single", bet_name: "GANYAN", cost_tl: 150,
+      race_ids: ["2026-12-02_Bursa_1"], legs: [{ race_id: "2026-12-02_Bursa_1", no: 1, horses: [1] }],
+      created_at_ms: Date.parse("2026-12-02T10:00:00+03:00"),
+    },
+  ];
+  const member = {
+    wallet_granted_tl: 1000,
+    wallet_unlimited: false,
+    limits: { daily: 300, weekly: 500, monthly: 1000, yearly: 5000 },
+  };
+  const w = computeWalletStatus(member, coupons, dayRes, nowMs);
+  assert.equal(w.unlimited, false);
+  // 1000 - (100 + 200 + 150) + 300 = 850
+  assert.equal(w.balance, 850);
+  assert.equal(w.spent.daily, 200);
+  assert.equal(w.spent.weekly, 300); // Pzt 100 + Sal 200
+  assert.equal(w.spent.monthly, 450);
+  assert.equal(w.spent.yearly, 450);
+  assert.equal(w.remaining.daily, 100);
+  assert.equal(w.remaining.weekly, 200);
+
+  assert.equal(checkCouponAffordability(w, 100).ok, true);
+  const overDaily = checkCouponAffordability(w, 120);
+  assert.equal(overDaily.ok, false);
+  assert.match(overDaily.reason, /Günlük/);
+
+  // Sınırsız kasa ama haftalık limit varsa yine limiti uygular
+  const wUnl = computeWalletStatus(
+    { wallet_granted_tl: 0, wallet_unlimited: true, limits: { daily: null, weekly: 350, monthly: null, yearly: null } },
+    coupons, dayRes, nowMs
+  );
+  assert.equal(wUnl.unlimited, true);
+  assert.equal(wUnl.balance, null);
+  assert.equal(checkCouponAffordability(wUnl, 50).ok, true);
+  assert.equal(checkCouponAffordability(wUnl, 60).ok, false);
+});
+

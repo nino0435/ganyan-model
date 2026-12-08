@@ -369,6 +369,72 @@ select.input{
 }
 .badge.warn{background:var(--warn);color:var(--warn-ink)}
 .badge.accent{background:var(--accent-soft);color:var(--accent)}
+.badge.danger{background:var(--live-soft);color:var(--lose)}
+
+/* Sanal Kasa & Limit şeridi */
+.wallet-bar{
+  display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 16px;
+  padding:12px 15px;margin-bottom:14px;border-radius:14px;
+  background:var(--card);border:1px solid var(--line);box-shadow:var(--shadow);
+}
+.wallet-bar.warn{border-color:rgba(180,140,30,.45);background:var(--warn);color:var(--warn-ink)}
+.wallet-main{display:flex;align-items:center;gap:10px;min-width:0}
+.wallet-ico{
+  width:38px;height:38px;border-radius:11px;flex:none;
+  background:var(--accent-soft);color:var(--accent);
+  display:inline-flex;align-items:center;justify-content:center;
+}
+.wallet-bal{font-size:1.12rem;font-weight:800;font-variant-numeric:tabular-nums;line-height:1.15}
+.wallet-sub{font-size:.78rem;color:var(--soft);margin-top:2px;font-variant-numeric:tabular-nums}
+.wallet-chips{display:flex;flex-wrap:wrap;gap:6px}
+.limit-chip{
+  display:inline-flex;align-items:center;gap:5px;padding:4px 9px;border-radius:999px;
+  background:var(--card-subtle);border:1px solid var(--line);
+  font-size:.77rem;font-weight:650;font-variant-numeric:tabular-nums;color:var(--ink);
+}
+.limit-chip.low{background:var(--warn);border-color:rgba(180,140,30,.35);color:var(--warn-ink)}
+.limit-chip.over{background:var(--live-soft);border-color:rgba(192,57,43,.35);color:var(--lose)}
+.limit-alert{
+  margin-top:10px;padding:9px 12px;border-radius:10px;
+  background:var(--live-soft);border:1px solid rgba(192,57,43,.3);
+  color:var(--lose);font-size:.84rem;font-weight:650;line-height:1.35;
+}
+
+/* Sanal Kumarbaz karneleri */
+.karne-toolbar{
+  display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;
+  margin-bottom:12px;
+}
+.karne-toolbar .seg-switch{margin-bottom:0}
+.persona-stats{
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:10px;
+}
+@media (min-width:480px){
+  .persona-stats{grid-template-columns:repeat(4,minmax(0,1fr))}
+}
+.persona-stat{
+  background:var(--card-subtle);border:1px solid var(--line);border-radius:9px;padding:7px 9px;
+}
+.persona-stat .k{font-size:.7rem;color:var(--soft);font-weight:650;text-transform:uppercase;letter-spacing:.03em}
+.persona-stat .v{font-size:.9rem;font-weight:750;margin-top:2px;font-variant-numeric:tabular-nums}
+
+/* Checkbox & mini details */
+.check-row{
+  display:flex;align-items:center;gap:9px;min-height:40px;padding:4px 2px;cursor:pointer;
+  font-size:.9rem;font-weight:600;
+}
+.check-row input[type=checkbox]{width:18px;height:18px;accent-color:var(--accent);cursor:pointer;flex:none}
+.sub-details{
+  border:1px solid var(--line);border-radius:11px;background:var(--card-subtle);margin-block-end:14px;
+}
+.sub-details > summary{min-height:42px;padding:8px 12px;font-size:.85rem;font-weight:650;color:var(--ink)}
+.sub-details > .sub-body{padding:4px 12px 12px}
+.ledger-row{
+  display:flex;justify-content:space-between;align-items:baseline;gap:10px;
+  padding:8px 0;border-top:1px solid var(--line);font-size:.85rem;
+}
+.ledger-row:first-child{border-top:0}
+.wallet-dialog{max-width:480px;max-height:90dvh;overflow-y:auto}
 .summary-bar{
   display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px 14px;
   padding:10px 13px;margin-top:10px;border-radius:11px;background:var(--card-subtle);
@@ -458,6 +524,10 @@ footer{
     <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/>
     <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
   </symbol>
+  <symbol id="ico-wallet" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/>
+    <path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/>
+  </symbol>
 </svg>
 
 <main>
@@ -521,6 +591,16 @@ footer{
       Çıkış Yap
     </button>
   </form>
+</dialog>
+
+<dialog id="wallet-dialog" class="wallet-dialog" closedby="any" aria-labelledby="wallet-title">
+  <div class="dialog-head">
+    <h1 id="wallet-title">Kasa ve Limit Yönetimi</h1>
+    <button type="button" id="wallet-close-x" class="icon-btn" style="width:36px;height:36px" aria-label="Kapat">
+      <svg class="ico-sm" width="17" height="17" aria-hidden="true"><use href="#ico-close"/></svg>
+    </button>
+  </div>
+  <div id="wallet-body"></div>
 </dialog>
 
 <dialog id="confirm-dialog" aria-labelledby="confirm-title">

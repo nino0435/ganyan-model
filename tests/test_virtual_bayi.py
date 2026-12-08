@@ -1247,4 +1247,21 @@ def test_page_runners_pools_and_day_results_data(tmp_path):
     assert res["altili"][0]["payout"] == 4200.5
     assert res["bets"][f"{date}_Bursa_1"]["PLASE"] == [["1", 1.55]]
 
+    # Sanal kumarbaz karneleri (personas_karne)
+    state.execute(
+        "INSERT INTO vb_bets (track, persona, race_id, bet_type, combo, stake_tl, placed_at, settled, win, payout_tl) "
+        "VALUES ('B_sabah_v10','Değerci Deniz',?,'ganyan','[1]',50.0,'t0',1,1,200.0)",
+        (f"{date}_Bursa_1",),
+    )
+    state.execute(
+        "INSERT INTO vb_bets (track, persona, race_id, bet_type, combo, stake_tl, placed_at, settled, win, payout_tl) "
+        "VALUES ('C_canli_v10','Bitik Bilal',?,'ganyan','[2]',100.0,'t0',1,0,0.0)",
+        (f"{date}_Bursa_1",),
+    )
+    state.commit()
+    d2 = wl.page_data(main, state, date, pred_conns=[morning])
+    by_p = {x["persona"]: x for x in d2["personas_karne"]}
+    assert by_p["Değerci Deniz"]["morning"]["net"] == 150.0 and by_p["Değerci Deniz"]["morning"]["roi"] == 300.0
+    assert by_p["Bitik Bilal"]["martingale"] is True and by_p["Bitik Bilal"]["live"]["net"] == -100.0
+
 

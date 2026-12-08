@@ -100,8 +100,25 @@ def lookup(pid: str, token: str, email: str):
     return users[0] if users else None
 
 
-def write_member(pid: str, token: str, uid: str, email: str, name: str, active: bool, role: str = "member"):
-    now_iso = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+def _limit_val(v):
+    return {"nullValue": None} if v is None else {"doubleValue": float(v)}
+
+
+def write_member(
+    pid: str,
+    token: str,
+    uid: str,
+    email: str,
+    name: str,
+    active: bool,
+    role: str = "member",
+    wallet_granted_tl: float = 1000.0,
+    wallet_unlimited: bool = False,
+    limits=None,
+    created_at_iso=None,
+):
+    now_iso = created_at_iso or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    lim = limits or {}
     api_json(
         f"{fs_base(pid)}/members/{uid}",
         token,
@@ -113,9 +130,46 @@ def write_member(pid: str, token: str, uid: str, email: str, name: str, active: 
                 "active": {"booleanValue": bool(active)},
                 "role": {"stringValue": "admin" if role == "admin" else "member"},
                 "createdAt": {"timestampValue": now_iso},
+                "wallet_granted_tl": {"doubleValue": float(wallet_granted_tl)},
+                "wallet_unlimited": {"booleanValue": bool(wallet_unlimited)},
+                "limits": {
+                    "mapValue": {
+                        "fields": {
+                            "daily": _limit_val(lim.get("daily")),
+                            "weekly": _limit_val(lim.get("weekly")),
+                            "monthly": _limit_val(lim.get("monthly")),
+                            "yearly": _limit_val(lim.get("yearly")),
+                        }
+                    }
+                },
             }
         },
     )
+
+
+def cmd_set_wallet(sa, token, args):
+    """Mevcut üyenin kasa ve sınırsız/limit ayarını günceller (existing createdAt/role korunur)."""
+    if len(args) < 2:
+        raise SystemExit("Kullanım: python3 ops/manage_users.py set-wallet <email> <unlimited|tutar_tl>")
+    email = args[0].strip().lower()
+    mode = args[1].strip().lower()
+    pid = sa["project_id"]
+    user = lookup(pid, token, email)
+    if not user:
+        raise SystemExit(f"HATA: Kullanıcı bulunamadı: {email}")
+    uid = user["localId"]
+    existing = api_json(f"{fs_base(pid)}/members/{uid}", token, "GET").get("fields", {})
+    role = existing.get("role", {}).get("stringValue", "member")
+    name = existing.get("name", {}).get("stringValue") or user.get("displayName") or email.split("@")[0]
+    active = existing.get("active", {}).get("booleanValue", True)
+    created_at = existing.get("createdAt", {}).get("timestampValue")
+    unlimited = mode == "unlimited"
+    granted = 0.0 if unlimited else float(mode)
+    write_member(
+        pid, token, uid, email, name, active, role=role,
+        wallet_granted_tl=granted, wallet_unlimited=unlimited, limits={}, created_at_iso=created_at,
+    )
+    print(f"Kasa güncellendi: {email} (unlimited={unlimited}, granted={granted} TL)")
 
 
 def cmd_add(sa, token, args):
@@ -163,6 +217,21 @@ def cmd_passwd(sa, token, args):
     print(f"Şifre güncellendi: {email} (uid={user['localId']})")
 
 
+def _read_num(val):
+    if not isinstance(val, dict):
+        return None
+    if "doubleValue" in val:
+        return float(val["doubleValue"])
+    if "integerValue" in val:
+        return float(val["integerValue"])
+    return None
+
+
+def _read_limits(fields):
+    raw = fields.get("limits", {}).get("mapValue", {}).get("fields", {})
+    return {k: _read_num(raw.get(k)) for k in ("daily", "weekly", "monthly", "yearly")}
+
+
 def cmd_toggle(sa, token, args, active: bool):
     if not args:
         raise SystemExit(f"Kullanım: python3 ops/manage_users.py {'enable' if active else 'disable'} <email>")
@@ -172,8 +241,25 @@ def cmd_toggle(sa, token, args, active: bool):
     if not user:
         raise SystemExit(f"HATA: Kullanıcı bulunamadı: {email}")
     uid = user["localId"]
+    existing = {}
+    try:
+        existing = api_json(f"{fs_base(pid)}/members/{uid}", token, "GET").get("fields", {})
+    except Exception:
+        pass
+    role = existing.get("role", {}).get("stringValue", "member")
+    name = existing.get("name", {}).get("stringValue") or user.get("displayName") or email.split("@")[0]
+    created_at = existing.get("createdAt", {}).get("timestampValue")
+    wallet_unlimited = existing.get("wallet_unlimited", {}).get("booleanValue", False)
+    wallet_granted = _read_num(existing.get("wallet_granted_tl"))
+    if wallet_granted is None:
+        wallet_granted = 0.0 if wallet_unlimited else 1000.0
+    limits = _read_limits(existing)
     api_json(f"{id_base(pid)}/accounts:update", token, "POST", {"localId": uid, "disableUser": not active})
-    write_member(pid, token, uid, email, user.get("displayName") or email.split("@")[0], active)
+    write_member(
+        pid, token, uid, email, name, active, role=role,
+        wallet_granted_tl=wallet_granted, wallet_unlimited=wallet_unlimited,
+        limits=limits, created_at_iso=created_at,
+    )
     print(f"Kullanıcı {'etkinleştirildi' if active else 'devre dışı bırakıldı'}: {email}")
 
 
@@ -206,6 +292,8 @@ def cmd_list(sa, token):
             "active": f.get("active", {}).get("booleanValue", False),
             "role": f.get("role", {}).get("stringValue", "member"),
             "name": f.get("name", {}).get("stringValue", ""),
+            "wallet_unlimited": f.get("wallet_unlimited", {}).get("booleanValue", False),
+            "wallet_granted_tl": _read_num(f.get("wallet_granted_tl")),
         }
     if not users:
         print("Kayıtlı kullanıcı yok.")
@@ -214,13 +302,14 @@ def cmd_list(sa, token):
         uid = u["localId"]
         m = members.get(uid)
         status = "AUTH_KAPALI" if u.get("disabled") else ("AKTIF" if m and m["active"] else "IZINSIZ")
-        print(f"- {u.get('email')} | uid={uid} | ad={(m or {}).get('name') or u.get('displayName') or '-'} | rol={(m or {}).get('role') or '-'} | {status}")
+        kasa = "sinirsiz" if (m and m["wallet_unlimited"]) else (f"{m['wallet_granted_tl']:.0f} TL" if (m and m["wallet_granted_tl"] is not None) else "-")
+        print(f"- {u.get('email')} | uid={uid} | ad={(m or {}).get('name') or u.get('displayName') or '-'} | rol={(m or {}).get('role') or '-'} | kasa={kasa} | {status}")
 
 
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
-    if not argv or argv[0] not in ("add", "passwd", "disable", "enable", "remove", "list"):
-        raise SystemExit("Komutlar: add | passwd | disable | enable | remove | list")
+    if not argv or argv[0] not in ("add", "passwd", "disable", "enable", "remove", "list", "set-wallet"):
+        raise SystemExit("Komutlar: add | passwd | disable | enable | remove | list | set-wallet")
     cmd, rest = argv[0], argv[1:]
     sa = load_sa()
     token = get_token(sa)
@@ -236,6 +325,8 @@ def main(argv=None):
         cmd_remove(sa, token, rest)
     elif cmd == "list":
         cmd_list(sa, token)
+    elif cmd == "set-wallet":
+        cmd_set_wallet(sa, token, rest)
 
 
 if __name__ == "__main__":

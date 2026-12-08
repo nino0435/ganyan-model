@@ -12,19 +12,22 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
   getFirestore,
   limit,
   onSnapshot,
   orderBy,
   query,
   serverTimestamp,
-  setDoc,
   updateDoc,
+  writeBatch,
 } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 
 import {
   buildPersonalKarne,
+  checkCouponAffordability,
   computeHitProb,
+  computeWalletStatus,
   evaluateSavedCoupon,
   generateCouponPlan,
   strategyLabel,
@@ -58,12 +61,18 @@ let drawnKey = "";
 let failed = false;
 let unsubCoupons = null;
 let unsubMembers = null;
+let unsubMemberDoc = null;
+let unsubLedger = null;
 let refreshTimer = null;
 let tickTimer = null;
 let savedCoupons = [];
+let userLedger = [];
 let membersList = [];
 let dayResults = {};
 let savedDateFilter = "all";
+let karneView = "personas";      // "personas" | "days"
+let personaTrack = "morning";    // "morning" | "live"
+let personaSort = "net";         // "net" | "roi" | "hit" | "default"
 const DEFAULT_USER_DOMAIN = "@ganyan.uye";
 function toAuthEmail(raw) {
   const s = String(raw || "").trim().toLowerCase();
@@ -87,11 +96,102 @@ const adminFormState = {
   password: "",
   name: "",
   role: "member",
+  walletGranted: "1000",
+  walletUnlimited: false,
+  limitDaily: "",
+  limitWeekly: "",
+  limitMonthly: "",
+  limitYearly: "",
   showPass: false,
   busy: false,
   error: "",
   togglingUid: null,
 };
+
+const LEDGER_KIND_TR = {
+  grant: "Başlangıç",
+  topup: "Yükleme",
+  chip_sale: "Çip Satışı",
+  adjust: "Düzeltme",
+  refund: "İade",
+};
+
+const PERIOD_KEYS = [
+  ["daily", "Günlük"],
+  ["weekly", "Haftalık"],
+  ["monthly", "Aylık"],
+  ["yearly", "Yıllık"],
+];
+
+function myWalletStatus() {
+  return computeWalletStatus(currentMember, savedCoupons, dayResults);
+}
+
+function parseOptionalLimit(str) {
+  const s = String(str ?? "").trim();
+  if (!s) return null;
+  const normalized = s.replace(/\s+/g, "").replace(",", ".");
+  if (!/^\d+(\.\d+)?$/.test(normalized)) return NaN;
+  const v = Number(normalized);
+  if (!Number.isFinite(v) || v < 0 || v > 100000000) return NaN;
+  return Math.round(v * 100) / 100;
+}
+
+function parseSignedAmount(str) {
+  const s = String(str ?? "").trim();
+  if (!s) return 0;
+  const normalized = s.replace(/\s+/g, "").replace(",", ".");
+  if (!/^[+-]?\d+(\.\d+)?$/.test(normalized)) return NaN;
+  const v = Number(normalized);
+  if (!Number.isFinite(v) || Math.abs(v) > 10000000) return NaN;
+  return Math.round(v * 100) / 100;
+}
+
+function formatLimitSummary(limits) {
+  if (!limits) return "Limitsiz";
+  const active = PERIOD_KEYS
+    .filter(([k]) => typeof limits[k] === "number")
+    .map(([k, lbl]) => `${lbl} ${whole.format(limits[k])} TL`);
+  return active.length ? active.join(" · ") : "Limitsiz";
+}
+
+function renderWalletBar(wallet) {
+  if (!wallet) return null;
+  const balText = wallet.unlimited ? "Sınırsız" : `${money.format(wallet.balance)} TL`;
+  const subText = wallet.unlimited
+    ? (wallet.pendingStake > 0
+      ? `Sınırsız sanal kasa · bekleyen kupon ${money.format(wallet.pendingStake)} TL`
+      : "Sınırsız sanal kasa")
+    : `Verilen ${whole.format(wallet.granted)} · Harcanan ${whole.format(wallet.spentAll)} · İkramiye ${whole.format(wallet.returnedAll)} TL` +
+      (wallet.pendingStake > 0 ? ` (${whole.format(wallet.pendingStake)} TL beklemede)` : "");
+
+  const chips = [];
+  for (const [k, lbl] of PERIOD_KEYS) {
+    const lim = wallet.limits?.[k];
+    if (lim == null) continue;
+    const sp = wallet.spent?.[k] ?? 0;
+    const rem = wallet.remaining?.[k] ?? 0;
+    const cls = rem <= 0 ? "limit-chip over" : (lim > 0 && rem / lim <= 0.2) ? "limit-chip low" : "limit-chip";
+    chips.push(el("span", cls, `${lbl}: ${whole.format(sp)} / ${whole.format(lim)} TL`));
+  }
+  if (!chips.length) {
+    chips.push(el("span", "limit-chip", "Harcama limiti: Yok"));
+  }
+
+  const isLow = !wallet.unlimited && wallet.balance <= 0;
+  return el(
+    "div",
+    isLow ? "wallet-bar warn" : "wallet-bar",
+    el("div", "wallet-main",
+      el("div", "wallet-ico", svgIcon("ico-wallet")),
+      el("div", "",
+        el("div", "wallet-bal", `Sanal Kasa: ${balText}`),
+        el("div", "wallet-sub", subText)
+      )
+    ),
+    el("div", "wallet-chips", ...chips)
+  );
+}
 
 const builder = {
   mode: "multi",          // "multi" | "single"
@@ -303,6 +403,9 @@ const profileBtn = document.getElementById("profil-btn");
 const profileDialog = document.getElementById("profile-dialog");
 const profileBody = document.getElementById("profile-body");
 const profileCloseX = document.getElementById("profile-close-x");
+const walletDialog = document.getElementById("wallet-dialog");
+const walletBody = document.getElementById("wallet-body");
+const walletCloseX = document.getElementById("wallet-close-x");
 const loginForm = document.getElementById("login-form");
 const emailInput = document.getElementById("login-email");
 const passInput = document.getElementById("login-pass");
@@ -317,12 +420,15 @@ if (!("closedBy" in HTMLDialogElement.prototype)) {
     const r = dlg.getBoundingClientRect();
     return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
   };
-  let pressedOutside = false;
-  profileDialog.addEventListener("pointerdown", (e) => { pressedOutside = outside(e, profileDialog); });
-  profileDialog.addEventListener("pointerup", (e) => {
-    if (pressedOutside && outside(e, profileDialog)) profileDialog.close("close");
-  });
+  for (const dlg of [profileDialog, walletDialog]) {
+    let pressedOutside = false;
+    dlg.addEventListener("pointerdown", (e) => { pressedOutside = outside(e, dlg); });
+    dlg.addEventListener("pointerup", (e) => {
+      if (pressedOutside && outside(e, dlg)) dlg.close("close");
+    });
+  }
 }
+walletCloseX.addEventListener("click", () => walletDialog.close("close"));
 
 togglePassBtn.addEventListener("click", () => {
   const show = passInput.type === "password";
@@ -377,7 +483,7 @@ loginForm.addEventListener("submit", async (e) => {
   }
 });
 
-function openProfileModal() {
+function renderProfileContent() {
   if (!currentUser || !currentMember) return;
   const name = currentMember.name || currentUser.email.split("@")[0];
   const ini = initialsOf(name, currentUser.email);
@@ -388,6 +494,11 @@ function openProfileModal() {
     : savedCoupons.length
       ? `${savedCoupons.length} kupon (sonuç bekliyor)`
       : "Henüz kupon yok";
+  const w = myWalletStatus();
+  const walletLabel = w.unlimited ? "Sınırsız" : `${money.format(w.balance)} TL`;
+  const activeLimParts = PERIOD_KEYS
+    .filter(([k]) => w.limits[k] != null)
+    .map(([k, lbl]) => `${lbl} ${whole.format(w.spent[k])}/${whole.format(w.limits[k])} TL`);
 
   profileBody.replaceChildren(
     el("div", "profile-hero",
@@ -402,11 +513,18 @@ function openProfileModal() {
     ),
     el("div", "profile-list",
       el("div", "profile-row", el("span", "k", "Kullanıcı adı"), el("span", "v", displayUsername(currentMember.email || currentUser.email))),
+      el("div", "profile-row", el("span", "k", "Sanal Kasa"), el("span", "v", walletLabel)),
+      el("div", "profile-row", el("span", "k", "Harcama limitleri"), el("span", "v", activeLimParts.length ? activeLimParts.join(" · ") : "Limitsiz")),
       el("div", "profile-row", el("span", "k", "Yetki"), el("span", "v", roleLabel)),
       el("div", "profile-row", el("span", "k", "Kayıtlı kuponlarım"), el("span", "v", karneSummary)),
       el("div", "profile-row", el("span", "k", "Üyelik tarihi"), el("span", "v", formatTrTimestamp(currentMember.createdAt)))
     )
   );
+}
+
+function openProfileModal() {
+  if (!currentUser || !currentMember) return;
+  renderProfileContent();
   profileDialog.showModal();
 }
 
@@ -459,7 +577,8 @@ async function ensureDayResults(dates) {
       } catch {}
     })
   );
-  if (changed && tab === "my") draw();
+  if (changed && (tab === "my" || tab === "builder")) draw();
+  if (changed && profileDialog.open) renderProfileContent();
 }
 
 async function loadFeed() {
@@ -502,7 +621,58 @@ function subscribeUserCoupons(uid) {
       const missingDates = savedCoupons.map((c) => c.date).filter((d) => d && !dayResults[d]);
       if (data?.date) missingDates.push(data.date);
       ensureDayResults(missingDates);
+      if (tab === "my" || tab === "builder") draw();
+      if (profileDialog.open) renderProfileContent();
+    },
+    () => {}
+  );
+}
+
+function subscribeUserLedger(uid) {
+  if (unsubLedger) unsubLedger();
+  const q = query(collection(db, "users", uid, "ledger"), orderBy("created_at", "desc"), limit(50));
+  unsubLedger = onSnapshot(
+    q,
+    (snap) => {
+      userLedger = snap.docs.map((d) => {
+        const raw = d.data();
+        const ms = raw.created_at?.toMillis ? raw.created_at.toMillis() : null;
+        return { id: d.id, ...raw, created_at_ms: ms };
+      });
       if (tab === "my") draw();
+    },
+    () => {}
+  );
+}
+
+function subscribeMemberDoc(uid) {
+  if (unsubMemberDoc) unsubMemberDoc();
+  unsubMemberDoc = onSnapshot(
+    doc(db, "members", uid),
+    async (snap) => {
+      if (!snap.exists() || snap.data().active !== true) {
+        await signOut(auth);
+        loginError.textContent = "Bu hesap için erişim yetkisi kaldırıldı.";
+        return;
+      }
+      const prevRole = currentMember?.role;
+      currentMember = snap.data();
+      const displayName = currentMember.name || currentUser?.email || "";
+      profileBtn.textContent = initialsOf(currentMember.name, currentUser?.email);
+      profileBtn.title = `Profil · ${displayName}`;
+      profileBtn.setAttribute("aria-label", `Profil bilgileri (${displayName})`);
+      if (currentMember.role === "admin" && !unsubMembers) {
+        subscribeMembers();
+      } else if (currentMember.role !== "admin" && unsubMembers) {
+        unsubMembers();
+        unsubMembers = null;
+        membersList = [];
+        if (tab === "admin") tab = "races";
+      }
+      if (prevRole !== currentMember.role || tab === "builder" || tab === "my" || tab === "admin") {
+        draw();
+      }
+      if (profileDialog.open) renderProfileContent();
     },
     () => {}
   );
@@ -523,6 +693,8 @@ function subscribeMembers() {
 
 function stopSession() {
   if (unsubCoupons) { unsubCoupons(); unsubCoupons = null; }
+  if (unsubLedger) { unsubLedger(); unsubLedger = null; }
+  if (unsubMemberDoc) { unsubMemberDoc(); unsubMemberDoc = null; }
   if (unsubMembers) { unsubMembers(); unsubMembers = null; }
   clearInterval(refreshTimer); refreshTimer = null;
   clearInterval(tickTimer); tickTimer = null;
@@ -530,12 +702,15 @@ function stopSession() {
   currentMember = null;
   data = null;
   savedCoupons = [];
+  userLedger = [];
   membersList = [];
   dayResults = {};
   drawnKey = "";
   builder.poolId = "";
   builder.drafts = [];
   if (tab === "admin") tab = "races";
+  if (profileDialog.open) profileDialog.close("close");
+  if (walletDialog.open) walletDialog.close("close");
 }
 
 onAuthStateChanged(auth, async (user) => {
@@ -565,7 +740,9 @@ onAuthStateChanged(auth, async (user) => {
     authGate.hidden = true;
     appEl.hidden = false;
     profileBtn.hidden = false;
+    subscribeMemberDoc(user.uid);
     subscribeUserCoupons(user.uid);
+    subscribeUserLedger(user.uid);
     if (currentMember.role === "admin") subscribeMembers();
     await loadFeed();
     refreshTimer = setInterval(loadFeed, REFRESH_MS);
@@ -718,9 +895,149 @@ function scoreBlock(label, s) {
   );
 }
 
+function renderPersonasScorecard() {
+  const personas = data.personas_karne || [];
+  if (!personas.length) {
+    return [
+      el("div", "card coupon soft",
+        "15 sanal kumarbazın bireysel karneleri bir sonraki veri güncellemesinde yüklenecek."
+      ),
+    ];
+  }
+
+  const daysCount = (data.karne || []).length;
+  const active = [];
+  const otherOnly = [];
+  for (const p of personas) {
+    const st = p[personaTrack];
+    if (st && (st.n > 0 || st.wait > 0)) active.push({ ...p, st });
+    else otherOnly.push(p.persona);
+  }
+
+  const sorted = [...active];
+  if (personaSort === "net") {
+    sorted.sort((a, b) => (b.st.net - a.st.net) || (b.st.n - a.st.n));
+  } else if (personaSort === "roi") {
+    sorted.sort((a, b) => ((b.st.roi ?? -9999) - (a.st.roi ?? -9999)) || (b.st.n - a.st.n));
+  } else if (personaSort === "hit") {
+    const rate = (x) => (x.st.n ? x.st.hit / x.st.n : -1);
+    sorted.sort((a, b) => (rate(b) - rate(a)) || (b.st.n - a.st.n));
+  }
+
+  const winners = active.filter((p) => p.st.n > 0 && p.st.net > 0).length;
+  const losers = active.filter((p) => p.st.n > 0 && p.st.net < 0).length;
+  const totalBets = active.reduce((acc, p) => acc + p.st.n, 0);
+
+  const out = [];
+  out.push(
+    el("div", "card coupon",
+      el("div", "top",
+        el("h2", "", `Sanal Kumarbaz Karneleri${daysCount ? ` · ${daysCount} gün` : ""}`),
+        el("span", "badge accent", `${active.length} strateji`)
+      ),
+      el("p", "soft",
+        "Aynı yarış günlerinde sabit kurallarla otomatik oynayan 15 sanal oyuncunun karnesidir. " +
+        "Stratejileri (ör. Değerci, Plase, Altılı, Rastgele kontrol grubu) kıyaslamak için fikir verir; " +
+        "kısa sürede yüksek artı/eksi tek bir büyük ikramiyeden kaynaklanabilir, bahis sayısı ve ROI birlikte okunmalıdır."
+      ),
+      el("div", "karne-toolbar",
+        el("div", "seg-switch",
+          btn("Sabah Kuponları", "", () => { personaTrack = "morning"; draw(); }, { "aria-pressed": personaTrack === "morning" }),
+          btn("Canlı Tavsiyeler", "", () => { personaTrack = "live"; draw(); }, { "aria-pressed": personaTrack === "live" })
+        ),
+        el("div", "pill-row",
+          ...[
+            ["net", "Net TL"],
+            ["roi", "ROI %"],
+            ["hit", "İsabet %"],
+            ["default", "Sıra"],
+          ].map(([k, lbl]) =>
+            btn(lbl, "pill", () => { personaSort = k; draw(); }, { "aria-pressed": personaSort === k })
+          )
+        )
+      ),
+      el("div", "soft",
+        totalBets
+          ? `${totalBets} sonuçlanan bahis · ${winners} strateji artıda, ${losers} ekside`
+          : "Bu izde henüz sonuçlanan bahis yok."
+      )
+    )
+  );
+
+  if (sorted.length) {
+    const cards = sorted.map((p) => {
+      const s = p.st;
+      const hitPct = s.n ? `%${Math.round((100 * s.hit) / s.n)}` : "—";
+      const roiTxt = s.roi == null ? "—" : `${s.roi > 0 ? "+" : ""}${s.roi.toFixed(1)}%`;
+      const netCls = s.n ? (s.net > 0 ? "res win" : s.net < 0 ? "res lose" : "res") : "soft";
+      const roiCls = s.roi == null ? "" : (s.roi > 0 ? "res win" : s.roi < 0 ? "res lose" : "");
+      return el("div", "card coupon",
+        el("div", "top",
+          el("div", "row",
+            el("b", "", p.persona),
+            p.bet ? el("span", "badge", p.bet) : null,
+            p.martingale ? el("span", "badge warn", "Katlama riski") : null
+          ),
+          el("span", netCls, s.n ? signed(s.net) : `${s.wait} bekliyor`)
+        ),
+        p.rule ? el("div", "soft", p.rule) : null,
+        el("div", "persona-stats",
+          el("div", "persona-stat",
+            el("div", "k", "Bahis"),
+            el("div", "v", s.n ? `${s.hit}/${s.n}` : "0")
+          ),
+          el("div", "persona-stat",
+            el("div", "k", "İsabet"),
+            el("div", "v", hitPct)
+          ),
+          el("div", "persona-stat",
+            el("div", "k", "Yatan / Dönen"),
+            el("div", "v", s.n ? `${whole.format(s.stake)} / ${whole.format(s.ret)}` : "—")
+          ),
+          el("div", "persona-stat",
+            el("div", "k", "ROI"),
+            el("div", `v ${roiCls}`, roiTxt)
+          )
+        ),
+        s.wait ? el("div", "who", `${s.wait} bahis sonuç bekliyor`) : null
+      );
+    });
+    out.push(el("div", "section-wrap grid-2", ...cards));
+  } else {
+    out.push(el("div", "section-wrap card coupon soft", "Bu izde kayıtlı sanal kumarbaz bahsi henüz yok."));
+  }
+
+  if (otherOnly.length) {
+    out.push(
+      el("div", "section-wrap soft",
+        `${personaTrack === "live" ? "Yalnız sabah kuponlarında oynayanlar" : "Bu izde henüz bahsi olmayanlar"}: ${otherOnly.join(", ")}.`
+      )
+    );
+  }
+  return out;
+}
+
 function autoScorecard() {
   const days = data.karne || [];
-  if (!days.length) return [el("div", "card coupon soft", "Karne henüz hazır değil.")];
+  const hasPersonas = Boolean((data.personas_karne || []).length);
+  const out = [];
+
+  out.push(
+    el("div", "seg-switch",
+      btn(hasPersonas ? `Sanal Kumarbazlar (${data.personas_karne.length})` : "Sanal Kumarbazlar", "", () => { karneView = "personas"; draw(); }, { "aria-pressed": karneView === "personas" }),
+      btn(days.length ? `Gün Gün Sistem (${days.length})` : "Gün Gün Sistem", "", () => { karneView = "days"; draw(); }, { "aria-pressed": karneView === "days" })
+    )
+  );
+
+  if (karneView === "personas") {
+    out.push(...renderPersonasScorecard());
+    return out;
+  }
+
+  if (!days.length) {
+    out.push(el("div", "card coupon soft", "Karne henüz hazır değil."));
+    return out;
+  }
   const total = {};
   days.forEach((d) =>
     KINDS.forEach(([k]) => {
@@ -729,7 +1046,6 @@ function autoScorecard() {
       ["n", "hit", "stake", "ret"].forEach((f) => { total[k][f] += d[k][f]; });
     })
   );
-  const out = [];
   if (days.length > 1) {
     const summaryCols = KINDS.filter(([k]) => total[k]).map(([k, lbl]) => {
       const s = total[k];
@@ -828,8 +1144,16 @@ function toggleDraftHorse(draftIdx, legIdx, horseNo) {
   draw();
 }
 
-async function saveDraftToFirestore(draft, pool) {
+async function saveDraftToFirestore(draft, pool, skipAffordCheck = false) {
   if (!currentUser || !data || !pool || !draft.selected?.length) return false;
+  const cost = Math.round(Number(draft.cost) * 100) / 100;
+  if (!skipAffordCheck) {
+    const aff = checkCouponAffordability(myWalletStatus(), cost);
+    if (!aff.ok) {
+      showToast(aff.reason);
+      return false;
+    }
+  }
   const rMap = racesById();
   const legsMaps = pool.race_ids.map((rid, i) => ({
     race_id: rid,
@@ -837,7 +1161,7 @@ async function saveDraftToFirestore(draft, pool) {
     horses: (draft.selected[i] || []).map(Number),
   }));
   const firstPost = /^([01]\d|2[0-3]):[0-5]\d$/.test(pool.post || "") ? pool.post : "";
-  const title = `${pool.city} ${pool.name} · ${whole.format(Math.round(draft.cost))} TL`.slice(0, 120);
+  const title = `${pool.city} ${pool.name} · ${whole.format(Math.round(cost))} TL`.slice(0, 120);
   const payload = {
     uid: currentUser.uid,
     date: String(data.date),
@@ -852,7 +1176,7 @@ async function saveDraftToFirestore(draft, pool) {
     legs: legsMaps,
     combos: Math.max(1, Math.min(100000, Math.round(draft.combos))),
     unit_tl: Number(builder.unitTl),
-    cost_tl: Math.round(Number(draft.cost) * 100) / 100,
+    cost_tl: cost,
     hit_prob: draft.hitProb == null ? null : Math.max(0, Math.min(1, Number(draft.hitProb.toFixed(4)))),
     created_at: serverTimestamp(),
   };
@@ -869,13 +1193,18 @@ async function saveSingleToFirestore() {
     showToast(`${builder.singleBet} için en az ${needMin} at seçin.`);
     return;
   }
+  const stake = Math.max(1, Math.min(500000, Number(builder.singleStake) || 50));
+  const aff = checkCouponAffordability(myWalletStatus(), stake);
+  if (!aff.ok) {
+    showToast(aff.reason);
+    return;
+  }
   const horses = builder.singleBet === "ÜÇLÜ BAHİS"
     ? builder.singleSelected.slice(0, 3)
     : (builder.singleBet === "İKİLİ" || builder.singleBet === "SIRALI İKİLİ")
       ? builder.singleSelected.slice(0, 2)
       : builder.singleSelected.slice();
   const combos = builder.singleBet === "ÜÇLÜ BAHİS" ? 6 : (builder.singleBet === "İKİLİ" || builder.singleBet === "SIRALI İKİLİ") ? 1 : horses.length;
-  const stake = Math.max(1, Math.min(500000, Number(builder.singleStake) || 50));
   const firstPost = /^([01]\d|2[0-3]):[0-5]\d$/.test(r.post || "") ? r.post : "";
   const title = `${r.city} ${r.no}. koşu ${builder.singleBet} (${horses.join("-")}) · ${whole.format(Math.round(stake))} TL`.slice(0, 120);
   const payload = {
@@ -925,6 +1254,10 @@ function renderBuilderTab() {
   const tEl = renderToast();
   if (tEl) parts.push(tEl);
 
+  const wallet = myWalletStatus();
+  const wBar = renderWalletBar(wallet);
+  if (wBar) parts.push(wBar);
+
   parts.push(
     el("div", "seg-switch",
       btn("Altılı & Çoklu Kupon", "", () => { builder.mode = "multi"; draw(); }, { "aria-pressed": builder.mode === "multi" }),
@@ -933,7 +1266,7 @@ function renderBuilderTab() {
   );
 
   if (builder.mode === "single") {
-    parts.push(...renderSingleBuilder());
+    parts.push(...renderSingleBuilder(wallet));
     return parts;
   }
 
@@ -984,6 +1317,9 @@ function renderBuilderTab() {
     draw();
   });
 
+  const batchTotal = builder.drafts.reduce((acc, d) => acc + Number(d.cost || 0), 0);
+  const batchAff = builder.drafts.length > 1 ? checkCouponAffordability(wallet, batchTotal) : { ok: true, reason: "" };
+
   const settingsCard = el(
     "div",
     "card coupon sticky-col",
@@ -1033,10 +1369,12 @@ function renderBuilderTab() {
         builder.savingIdx === "all" ? "Kaydediliyor…" : `Tümünü Kaydet (${builder.drafts.length})`,
         "btn primary",
         async () => {
+          const check = checkCouponAffordability(myWalletStatus(), batchTotal);
+          if (!check.ok) { showToast(check.reason); return; }
           builder.savingIdx = "all";
           draw();
           try {
-            for (const d of builder.drafts) await saveDraftToFirestore(d, pool);
+            for (const d of builder.drafts) await saveDraftToFirestore(d, pool, true);
             showToast(`${builder.drafts.length} kupon kaydedildi ✓`, { label: "Kuponlarım’da Gör", onClick: () => { tab = "my"; draw(); } });
           } catch {
             showToast("Kayıt sırasında hata oluştu. Tekrar deneyin.");
@@ -1045,9 +1383,10 @@ function renderBuilderTab() {
             draw();
           }
         },
-        { disabled: builder.savingIdx !== null }
+        { disabled: builder.savingIdx !== null || !batchAff.ok }
       ) : null
-    )
+    ),
+    !batchAff.ok ? el("div", "limit-alert", `Toplu kayıt (${money.format(batchTotal)} TL): ${batchAff.reason}`) : null
   );
 
   const rightCol = el("div", "stack");
@@ -1095,6 +1434,7 @@ function renderBuilderTab() {
       );
     });
 
+    const draftAff = checkCouponAffordability(wallet, draft.cost);
     rightCol.append(
       el("div", "card coupon",
         el("div", "top",
@@ -1110,6 +1450,7 @@ function renderBuilderTab() {
         ...legEls,
         el("div", "draft-footer",
           el("div", "field", el("label", "", "Not / etiket"), noteInput),
+          !draftAff.ok ? el("div", "limit-alert", draftAff.reason) : null,
           el("div", "row",
             btn(
               builder.savingIdx === dIdx ? "Kaydediliyor…" : "Bu Kuponu Kaydet",
@@ -1118,8 +1459,8 @@ function renderBuilderTab() {
                 builder.savingIdx = dIdx;
                 draw();
                 try {
-                  await saveDraftToFirestore(draft, pool);
-                  showToast(`Kaydedildi ✓ (${money.format(draft.cost)} TL)`, { label: "Kuponlarım’da Gör", onClick: () => { tab = "my"; draw(); } });
+                  const ok = await saveDraftToFirestore(draft, pool);
+                  if (ok) showToast(`Kaydedildi ✓ (${money.format(draft.cost)} TL)`, { label: "Kuponlarım’da Gör", onClick: () => { tab = "my"; draw(); } });
                 } catch {
                   showToast("Kayıt sırasında hata oluştu. Tekrar deneyin.");
                 } finally {
@@ -1127,7 +1468,7 @@ function renderBuilderTab() {
                   draw();
                 }
               },
-              { disabled: builder.savingIdx !== null || draft.combos < 1 }
+              { disabled: builder.savingIdx !== null || draft.combos < 1 || !draftAff.ok }
             ),
             btn("Kopyala", "btn sm", () => {
               const lines = pool.race_ids.map((rid, i) => `${rMap.get(rid)?.no || pool.start + i}. koşu: ${(draft.selected[i] || []).join("-")}`);
@@ -1144,7 +1485,7 @@ function renderBuilderTab() {
   return parts;
 }
 
-function renderSingleBuilder() {
+function renderSingleBuilder(wallet) {
   const races = data?.races || [];
   if (!races.length) return [el("div", "card coupon soft", "Bugün için koşu bulunamadı.")];
   const r = racesById().get(builder.singleRaceId) || races[0];
@@ -1164,6 +1505,17 @@ function renderSingleBuilder() {
     draw();
   });
 
+  const singleAff = checkCouponAffordability(wallet, builder.singleStake);
+  const singleAlert = el("div", "limit-alert", singleAff.ok ? "" : singleAff.reason);
+  singleAlert.hidden = singleAff.ok;
+
+  const singleSaveBtn = btn(
+    builder.savingIdx === "single" ? "Kaydediliyor…" : "Tekil Bahsi Kaydet",
+    "btn primary",
+    saveSingleToFirestore,
+    { disabled: builder.savingIdx !== null || !singleAff.ok, style: "width:100%" }
+  );
+
   const stakeInput = el("input", "input");
   stakeInput.type = "text";
   stakeInput.inputMode = "numeric";
@@ -1171,6 +1523,10 @@ function renderSingleBuilder() {
   stakeInput.value = String(builder.singleStake);
   stakeInput.addEventListener("input", () => {
     builder.singleStake = parsePositiveNum(stakeInput.value, builder.singleStake);
+    const liveAff = checkCouponAffordability(myWalletStatus(), builder.singleStake);
+    singleAlert.textContent = liveAff.ok ? "" : liveAff.reason;
+    singleAlert.hidden = liveAff.ok;
+    singleSaveBtn.disabled = builder.savingIdx !== null || !liveAff.ok;
   });
 
   const noteInput = el("input", "input");
@@ -1204,12 +1560,8 @@ function renderSingleBuilder() {
       stakeInput
     ),
     el("div", "field", mkLabel("s-note", "Not"), noteInput),
-    btn(
-      builder.savingIdx === "single" ? "Kaydediliyor…" : "Tekil Bahsi Kaydet",
-      "btn primary",
-      saveSingleToFirestore,
-      { disabled: builder.savingIdx !== null, style: "width:100%" }
-    )
+    singleAlert,
+    singleSaveBtn
   );
 
   const sortedRunners = [...(r.runners || [])].sort((a, b) => (b.p ?? b.agf ?? 0) - (a.p ?? a.agf ?? 0) || a.n - b.n);
@@ -1247,20 +1599,49 @@ function renderSingleBuilder() {
   return [el("div", "split-workspace", leftCard, rightCard)];
 }
 
+function renderLedgerDetails(entries, title = "Kasa Hareketlerim") {
+  if (!entries || !entries.length) return null;
+  const rows = entries.map((tx) => {
+    const amt = Number(tx.amount_tl || 0);
+    const kindLbl = LEDGER_KIND_TR[tx.kind] || tx.kind || "";
+    const meta = [kindLbl, tx.note || "", formatTrTimestamp(tx.created_at || tx.created_at_ms)].filter(Boolean).join(" · ");
+    return el("div", "ledger-row",
+      el("div", "",
+        el("div", "name", kindLbl || "Hareket"),
+        el("div", "soft", meta)
+      ),
+      el("span", amt > 0 ? "res win" : "res lose", `${amt > 0 ? "+" : ""}${money.format(amt)} TL`)
+    );
+  });
+  return el("details", "card section-wrap",
+    el("summary", "",
+      el("span", "race-title", el("span", "", `${title} (${entries.length})`)),
+      el("span", "chip", "Geçmiş")
+    ),
+    el("div", "body", ...rows)
+  );
+}
+
 // ---------------------------------------------------------------- Kuponlarım + Kişisel Karne
 function renderMyCouponsTab() {
   const parts = [];
   const tEl = renderToast();
   if (tEl) parts.push(tEl);
 
+  const wallet = myWalletStatus();
+  const wBar = renderWalletBar(wallet);
+  if (wBar) parts.push(wBar);
+
   if (!savedCoupons.length) {
     parts.push(
       el("div", "card coupon",
         el("h2", "", "Kayıtlı kuponunuz yok"),
-        el("p", "soft", "“Kupon Yap” sekmesinden 200 / 300 / 500 TL veya istediğiniz bütçeyle otomatik ya da elle kupon oluşturup kaydedebilirsiniz. Koşular bitince sonuçlar otomatik işlenir."),
+        el("p", "soft", "“Kupon Yap” sekmesinden 200 / 300 / 500 TL veya istediğiniz bütçeyle otomatik ya da elle kupon oluşturup kaydedebilirsiniz. Koşular bitince sonuçlar ve ikramiyeler kasanıza otomatik işlenir."),
         btn("Kupon Yap’a Git", "btn primary", () => { tab = "builder"; draw(); })
       )
     );
+    const led = renderLedgerDetails(userLedger);
+    if (led) parts.push(led);
     return parts;
   }
 
@@ -1282,7 +1663,10 @@ function renderMyCouponsTab() {
         el("div", "kpi-label", "Net"),
         el("div", `kpi-val ${t.net > 0 ? "res win" : t.net < 0 ? "res lose" : ""}`, t.n ? signed(t.net) : "—")
       )
-    )
+    ),
+    currentMember?.role !== "admin"
+      ? el("div", "hint-line", "Kasa ve harcama limiti doğruluğu için kayıtlı kuponlar silinemez; gerekirse yönetici iptal edebilir.")
+      : null
   );
   if (pk.days.length > 1) {
     for (const d of pk.days.slice(0, 7)) {
@@ -1312,6 +1696,7 @@ function renderMyCouponsTab() {
     );
   }
 
+  const isAdmin = currentMember?.role === "admin";
   const shown = savedDateFilter === "all" ? savedCoupons : savedCoupons.filter((c) => c.date === savedDateFilter);
   const couponCards = shown.map((c) => {
     const ev = evaluateSavedCoupon(c, dayResults[c.date]);
@@ -1350,11 +1735,11 @@ function renderMyCouponsTab() {
             const lines = (c.legs || []).map((l) => `${l.no}. koşu: ${(l.horses || []).join("-")}`);
             copyCouponText(`${c.title} (${trDate(c.date)})`, lines, `${c.combos} komb.`);
           }),
-          btn(svgIcon("ico-trash", "ico-sm"), "icon-btn logout-btn", () => askDeleteCoupon(c), {
+          isAdmin ? btn(svgIcon("ico-trash", "ico-sm"), "icon-btn logout-btn", () => askDeleteCoupon(c), {
             "aria-label": "Kuponu sil",
             title: "Kuponu sil",
             style: "width:36px;height:36px",
-          })
+          }) : null
         )
       ),
       el("div", "soft",
@@ -1368,10 +1753,258 @@ function renderMyCouponsTab() {
   });
 
   parts.push(el("div", "section-wrap grid-2", ...couponCards));
+  const led = renderLedgerDetails(userLedger);
+  if (led) parts.push(led);
   return parts;
 }
 
-// ---------------------------------------------------------------- Üyeler (yalnız admin)
+// ---------------------------------------------------------------- Üyeler & Kasa/Limit Yönetimi (yalnız admin)
+async function openWalletModal(member) {
+  if (!currentUser || currentMember?.role !== "admin") return;
+  walletBody.replaceChildren(el("div", "soft", "Üye kasa ve harcama bilgileri yükleniyor…"));
+  walletDialog.showModal();
+
+  let memberCoupons = [];
+  let memberLedger = [];
+  try {
+    const [cSnap, lSnap] = await Promise.all([
+      getDocs(query(collection(db, "users", member.uid, "coupons"), orderBy("created_at", "desc"), limit(500))),
+      getDocs(query(collection(db, "users", member.uid, "ledger"), orderBy("created_at", "desc"), limit(15))),
+    ]);
+    memberCoupons = cSnap.docs.map((d) => {
+      const raw = d.data();
+      return { id: d.id, ...raw, created_at_ms: raw.created_at?.toMillis ? raw.created_at.toMillis() : null };
+    });
+    memberLedger = lSnap.docs.map((d) => {
+      const raw = d.data();
+      return { id: d.id, ...raw, created_at_ms: raw.created_at?.toMillis ? raw.created_at.toMillis() : null };
+    });
+    const missingDates = memberCoupons.map((c) => c.date).filter((d) => d && !dayResults[d]);
+    if (missingDates.length) await ensureDayResults(missingDates);
+  } catch {
+    walletBody.replaceChildren(
+      el("div", "limit-alert", "Üye verileri okunamadı. Yetkinizi ve bağlantınızı kontrol edin."),
+      el("div", "dialog-actions", btn("Kapat", "btn", () => walletDialog.close("close")))
+    );
+    return;
+  }
+
+  const liveW = computeWalletStatus(member, memberCoupons, dayResults);
+  const baseGranted = Number(member.wallet_granted_tl ?? 0);
+  const memberName = member.name || displayUsername(member.email);
+
+  const unlimChk = el("input");
+  unlimChk.type = "checkbox";
+  unlimChk.id = "wd-unlim";
+  unlimChk.checked = Boolean(member.wallet_unlimited);
+
+  const deltaIn = el("input", "input");
+  deltaIn.type = "text";
+  deltaIn.inputMode = "decimal";
+  deltaIn.id = "wd-delta";
+  deltaIn.placeholder = "örn. +1000 veya -500 (boş = değişiklik yok)";
+  deltaIn.value = "";
+
+  const kindSel = el("select", "input");
+  kindSel.id = "wd-kind";
+  for (const [k, lbl] of [["topup", "Bakiye Yükleme"], ["chip_sale", "Çip Satışı"], ["grant", "Başlangıç"], ["adjust", "Düzeltme"], ["refund", "İade"]]) {
+    const opt = el("option", "", lbl);
+    opt.value = k;
+    kindSel.append(opt);
+  }
+
+  const noteIn = el("input", "input");
+  noteIn.type = "text";
+  noteIn.id = "wd-note";
+  noteIn.maxLength = 200;
+  noteIn.placeholder = "örn. Haftalık bakiye, elden ödeme";
+
+  const limInputs = {};
+  for (const [k, lbl] of PERIOD_KEYS) {
+    const inp = el("input", "input");
+    inp.type = "text";
+    inp.inputMode = "numeric";
+    inp.id = `wd-lim-${k}`;
+    inp.placeholder = "Limitsiz";
+    const curVal = member.limits?.[k];
+    inp.value = typeof curVal === "number" ? String(curVal) : "";
+    limInputs[k] = { inp, lbl };
+  }
+
+  const previewEl = el("div", "hint-line", "");
+  const errEl = el("div", "form-error", "");
+  errEl.setAttribute("role", "status");
+  errEl.setAttribute("aria-live", "polite");
+
+  const balSection = el("div", "");
+  const updatePreview = () => {
+    errEl.textContent = "";
+    const unlim = unlimChk.checked;
+    balSection.style.opacity = unlim ? ".45" : "1";
+    deltaIn.disabled = unlim;
+    kindSel.disabled = unlim;
+    noteIn.disabled = unlim;
+    if (unlim) {
+      previewEl.textContent = "Sınırsız kasa açık: üyenin bakiye kısıtı olmayacak (aşağıdaki dönem limitleri yine geçerlidir).";
+      return;
+    }
+    const delta = parseSignedAmount(deltaIn.value);
+    if (Number.isNaN(delta)) {
+      previewEl.textContent = "Geçerli bir tutar girin (örn. 1000 veya -500).";
+      return;
+    }
+    const nextGranted = Math.round((baseGranted + delta) * 100) / 100;
+    const nextBal = Math.round((nextGranted - liveW.spentAll + liveW.returnedAll) * 100) / 100;
+    previewEl.textContent =
+      `Mevcut verilen: ${money.format(baseGranted)} TL → Yeni verilen: ${money.format(nextGranted)} TL · ` +
+      `Tahmini kalan kasa: ${money.format(nextBal)} TL`;
+  };
+
+  unlimChk.addEventListener("change", updatePreview);
+  deltaIn.addEventListener("input", updatePreview);
+
+  const quickRow = el("div", "pill-row",
+    ...[500, 1000, 5000, -500].map((v) =>
+      btn(`${v > 0 ? "+" : ""}${whole.format(v)} TL`, "pill", () => {
+        if (unlimChk.checked) unlimChk.checked = false;
+        const cur = parseSignedAmount(deltaIn.value);
+        const next = (Number.isNaN(cur) ? 0 : cur) + v;
+        deltaIn.value = next === 0 ? "" : (next > 0 ? `+${next}` : String(next));
+        updatePreview();
+      })
+    ),
+    btn("Sıfırla", "pill", () => { deltaIn.value = ""; updatePreview(); })
+  );
+
+  balSection.append(
+    el("div", "field", el("label", "", "Hızlı bakiye ekle / düş"), quickRow),
+    el("div", "split-2",
+      el("div", "field", mkLabel("wd-delta", "Hareket tutarı (+/- TL)"), deltaIn),
+      el("div", "field", mkLabel("wd-kind", "İşlem türü"), kindSel)
+    ),
+    el("div", "field", mkLabel("wd-note", "Açıklama (isteğe bağlı)"), noteIn)
+  );
+
+  const saveBtn = btn("Kaydet", "btn primary", null, { type: "submit" });
+  const form = el("form", "",
+    el("label", "check-row", unlimChk, el("span", "", "Sınırsız kasa")),
+    balSection,
+    previewEl,
+    el("div", "group", "HARCAMA LİMİTLERİ (TL · BOŞ = LİMİTSİZ)"),
+    el("div", "split-2",
+      el("div", "field", mkLabel("wd-lim-daily", "Günlük"), limInputs.daily.inp),
+      el("div", "field", mkLabel("wd-lim-weekly", "Haftalık"), limInputs.weekly.inp),
+      el("div", "field", mkLabel("wd-lim-monthly", "Aylık"), limInputs.monthly.inp),
+      el("div", "field", mkLabel("wd-lim-yearly", "Yıllık"), limInputs.yearly.inp)
+    ),
+    errEl,
+    el("div", "dialog-actions",
+      btn("Vazgeç", "btn", () => walletDialog.close("close")),
+      saveBtn
+    )
+  );
+  form.noValidate = true;
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    errEl.textContent = "";
+    const unlim = unlimChk.checked;
+    const delta = unlim ? 0 : parseSignedAmount(deltaIn.value);
+    if (Number.isNaN(delta)) {
+      errEl.textContent = "Hareket tutarı geçersiz (ör. 1000 veya -500).";
+      deltaIn.focus();
+      return;
+    }
+    const nextGranted = Math.round((baseGranted + delta) * 100) / 100;
+    if (nextGranted < 0 || nextGranted > 100000000) {
+      errEl.textContent = "Toplam verilen kasa 0 ile 100.000.000 TL arasında olmalı.";
+      deltaIn.focus();
+      return;
+    }
+    const newLimits = {};
+    for (const [k, { inp, lbl }] of Object.entries(limInputs)) {
+      const parsed = parseOptionalLimit(inp.value);
+      if (Number.isNaN(parsed)) {
+        errEl.textContent = `${lbl} limiti geçerli bir sayı olmalı (boş = limitsiz).`;
+        inp.focus();
+        return;
+      }
+      newLimits[k] = parsed;
+    }
+
+    saveBtn.disabled = true;
+    saveBtn.textContent = "Kaydediliyor…";
+    try {
+      const batch = writeBatch(db);
+      batch.update(doc(db, "members", member.uid), {
+        wallet_granted_tl: nextGranted,
+        wallet_unlimited: unlim,
+        limits: newLimits,
+      });
+      if (!unlim && delta !== 0) {
+        const txRef = doc(collection(db, "users", member.uid, "ledger"));
+        batch.set(txRef, {
+          uid: member.uid,
+          amount_tl: delta,
+          kind: kindSel.value || "topup",
+          note: noteIn.value.trim().slice(0, 200),
+          by_uid: currentUser.uid,
+          created_at: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+      walletDialog.close("saved");
+      showToast(`${memberName} kasa ve limitleri güncellendi ✓`);
+    } catch {
+      errEl.textContent = "Güncelleme kaydedilemedi. Bağlantınızı ve yetkinizi kontrol edin.";
+    } finally {
+      saveBtn.disabled = false;
+      saveBtn.textContent = "Kaydet";
+    }
+  });
+
+  updatePreview();
+
+  const statsGrid = el("div", "persona-stats",
+    el("div", "persona-stat",
+      el("div", "k", "Kalan Kasa"),
+      el("div", "v", liveW.unlimited ? "Sınırsız" : `${money.format(liveW.balance)} TL`)
+    ),
+    el("div", "persona-stat", el("div", "k", "Bugün"), el("div", "v", `${whole.format(liveW.spent.daily)} TL`)),
+    el("div", "persona-stat", el("div", "k", "Bu Hafta"), el("div", "v", `${whole.format(liveW.spent.weekly)} TL`)),
+    el("div", "persona-stat", el("div", "k", "Bu Ay / Yıl"), el("div", "v", `${whole.format(liveW.spent.monthly)} / ${whole.format(liveW.spent.yearly)}`))
+  );
+
+  const ledgerBlock = memberLedger.length
+    ? el("div", "section-wrap",
+      el("div", "group", `SON KASA HAREKETLERİ (${memberLedger.length})`),
+      ...memberLedger.slice(0, 8).map((tx) => {
+        const amt = Number(tx.amount_tl || 0);
+        const kindLbl = LEDGER_KIND_TR[tx.kind] || tx.kind || "";
+        return el("div", "ledger-row",
+          el("div", "",
+            el("div", "name", kindLbl),
+            el("div", "soft", [tx.note || "", formatTrTimestamp(tx.created_at || tx.created_at_ms)].filter(Boolean).join(" · "))
+          ),
+          el("span", amt > 0 ? "res win" : "res lose", `${amt > 0 ? "+" : ""}${money.format(amt)} TL`)
+        );
+      })
+    )
+    : null;
+
+  walletBody.replaceChildren(
+    el("div", "profile-hero",
+      el("div", "profile-avatar-lg", initialsOf(member.name, member.email)),
+      el("div", "",
+        el("div", "name", memberName),
+        el("div", "soft", `${displayUsername(member.email)} · ${memberCoupons.length} kupon`)
+      )
+    ),
+    statsGrid,
+    el("div", "section-wrap", form),
+    ledgerBlock
+  );
+}
+
 async function handleAddMember(e) {
   e.preventDefault();
   adminFormState.error = "";
@@ -1380,6 +2013,7 @@ async function handleAddMember(e) {
   const password = adminFormState.password;
   const name = (adminFormState.name.trim() || displayUsername(email).split("@")[0]).slice(0, 80);
   const role = adminFormState.role === "admin" ? "admin" : "member";
+  const walletUnlimited = Boolean(adminFormState.walletUnlimited);
 
   if (!rawUser || /\s/.test(rawUser) || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     adminFormState.error = "Geçerli bir kullanıcı adı girin (boşluksuz, örn. ahmet veya serdal@kina.aile).";
@@ -1392,6 +2026,34 @@ async function handleAddMember(e) {
     return;
   }
 
+  let walletGranted = 0;
+  if (!walletUnlimited) {
+    const parsedGrant = parseOptionalLimit(adminFormState.walletGranted);
+    if (parsedGrant === null || Number.isNaN(parsedGrant) || parsedGrant > 10000000) {
+      adminFormState.error = "Başlangıç kasası 0 ile 10.000.000 TL arasında geçerli bir tutar olmalı (ör. 1000).";
+      draw();
+      return;
+    }
+    walletGranted = parsedGrant;
+  }
+
+  const limits = {};
+  const rawLimitMap = [
+    ["daily", "Günlük", adminFormState.limitDaily],
+    ["weekly", "Haftalık", adminFormState.limitWeekly],
+    ["monthly", "Aylık", adminFormState.limitMonthly],
+    ["yearly", "Yıllık", adminFormState.limitYearly],
+  ];
+  for (const [k, lbl, rawVal] of rawLimitMap) {
+    const parsed = parseOptionalLimit(rawVal);
+    if (Number.isNaN(parsed)) {
+      adminFormState.error = `${lbl} limiti geçerli bir sayı olmalı (boş = limitsiz).`;
+      draw();
+      return;
+    }
+    limits[k] = parsed;
+  }
+
   adminFormState.busy = true;
   draw();
   let helperApp = null;
@@ -1402,19 +2064,44 @@ async function handleAddMember(e) {
     const newUid = cred.user.uid;
     await signOut(helperAuth);
 
-    await setDoc(doc(db, "members", newUid), {
+    const batch = writeBatch(db);
+    batch.set(doc(db, "members", newUid), {
       email,
       name,
       active: true,
       role,
       createdAt: serverTimestamp(),
+      wallet_granted_tl: walletGranted,
+      wallet_unlimited: walletUnlimited,
+      limits,
     });
+    if (!walletUnlimited && walletGranted > 0) {
+      const txRef = doc(collection(db, "users", newUid, "ledger"));
+      batch.set(txRef, {
+        uid: newUid,
+        amount_tl: walletGranted,
+        kind: "grant",
+        note: "Başlangıç kasası",
+        by_uid: currentUser.uid,
+        created_at: serverTimestamp(),
+      });
+    }
+    await batch.commit();
+
     adminFormState.email = "";
     adminFormState.password = "";
     adminFormState.name = "";
     adminFormState.role = "member";
+    adminFormState.walletGranted = "1000";
+    adminFormState.walletUnlimited = false;
+    adminFormState.limitDaily = "";
+    adminFormState.limitWeekly = "";
+    adminFormState.limitMonthly = "";
+    adminFormState.limitYearly = "";
     adminFormState.showPass = false;
-    showToast(`Üye eklendi ✓ (${displayUsername(email)})`);
+    showToast(
+      `Üye eklendi ✓ (${displayUsername(email)} · ${walletUnlimited ? "Sınırsız kasa" : `${whole.format(walletGranted)} TL kasa`})`
+    );
   } catch (err) {
     const code = err?.code || "";
     if (code === "auth/email-already-in-use") {
@@ -1441,7 +2128,7 @@ async function toggleMemberActive(member) {
   draw();
   try {
     await updateDoc(doc(db, "members", member.uid), { active: !member.active });
-    showToast(`${member.email} ${member.active ? "pasif yapıldı" : "etkinleştirildi"} ✓`);
+    showToast(`${displayUsername(member.email)} ${member.active ? "pasif yapıldı" : "etkinleştirildi"} ✓`);
   } catch {
     showToast("Üye durumu güncellenemedi.");
   } finally {
@@ -1486,10 +2173,57 @@ function renderAdminTab() {
   nameIn.id = "adm-name";
   nameIn.name = "new_name";
   nameIn.maxLength = 80;
-  nameIn.setAttribute("enterkeyhint", "done");
+  nameIn.setAttribute("enterkeyhint", "next");
   nameIn.placeholder = "İsteğe bağlı görünen ad";
   nameIn.value = adminFormState.name;
   nameIn.addEventListener("input", () => { adminFormState.name = nameIn.value; });
+
+  const grantIn = el("input", "input");
+  grantIn.type = "text";
+  grantIn.inputMode = "numeric";
+  grantIn.id = "adm-grant";
+  grantIn.placeholder = "1000";
+  grantIn.value = adminFormState.walletGranted;
+  grantIn.disabled = adminFormState.walletUnlimited;
+  grantIn.addEventListener("input", () => { adminFormState.walletGranted = grantIn.value; adminFormState.error = ""; });
+
+  const unlimChk = el("input");
+  unlimChk.type = "checkbox";
+  unlimChk.id = "adm-unlim";
+  unlimChk.checked = adminFormState.walletUnlimited;
+  unlimChk.addEventListener("change", () => {
+    adminFormState.walletUnlimited = unlimChk.checked;
+    grantIn.disabled = unlimChk.checked;
+  });
+
+  const mkLimInput = (id, stateKey) => {
+    const inp = el("input", "input");
+    inp.type = "text";
+    inp.inputMode = "numeric";
+    inp.id = id;
+    inp.placeholder = "Limitsiz";
+    inp.value = adminFormState[stateKey];
+    inp.addEventListener("input", () => { adminFormState[stateKey] = inp.value; adminFormState.error = ""; });
+    return inp;
+  };
+  const limDailyIn = mkLimInput("adm-lim-d", "limitDaily");
+  const limWeeklyIn = mkLimInput("adm-lim-w", "limitWeekly");
+  const limMonthlyIn = mkLimInput("adm-lim-m", "limitMonthly");
+  const limYearlyIn = mkLimInput("adm-lim-y", "limitYearly");
+
+  const hasAnyNewLim = Boolean(adminFormState.limitDaily || adminFormState.limitWeekly || adminFormState.limitMonthly || adminFormState.limitYearly);
+  const limitsDetails = el("details", "sub-details",
+    el("summary", "", el("span", "", "Harcama limitleri (isteğe bağlı)"), el("span", "soft", hasAnyNewLim ? "Ayarlı" : "Limitsiz")),
+    el("div", "sub-body",
+      el("div", "split-2",
+        el("div", "field", mkLabel("adm-lim-d", "Günlük (TL)"), limDailyIn),
+        el("div", "field", mkLabel("adm-lim-w", "Haftalık (TL)"), limWeeklyIn),
+        el("div", "field", mkLabel("adm-lim-m", "Aylık (TL)"), limMonthlyIn),
+        el("div", "field", mkLabel("adm-lim-y", "Yıllık (TL)"), limYearlyIn)
+      )
+    )
+  );
+  if (hasAnyNewLim) limitsDetails.open = true;
 
   const form = el(
     "form",
@@ -1522,6 +2256,12 @@ function renderAdminTab() {
         btn("Yönetici", "pill", () => { adminFormState.role = "admin"; draw(); }, { "aria-pressed": adminFormState.role === "admin" })
       )
     ),
+    el("div", "field",
+      mkLabel("adm-grant", "Başlangıç sanal kasası (TL)"),
+      grantIn,
+      el("label", "check-row", unlimChk, el("span", "", "Sınırsız kasa"))
+    ),
+    limitsDetails,
     btn(adminFormState.busy ? "Ekleniyor…" : "Üye Ekle", "btn primary", null, {
       type: "submit",
       disabled: adminFormState.busy,
@@ -1540,7 +2280,7 @@ function renderAdminTab() {
     "div",
     "card coupon sticky-col",
     el("h2", "", "Yeni Üye Ekle"),
-    el("p", "soft", "Eklenen kişi belirlediğiniz kullanıcı adı ve şifreyle hemen giriş yapabilir."),
+    el("p", "soft", "Yeni üyeler varsayılan 1.000 TL sanal kasa ile başlar; tutar ve dönem limitlerini buradan veya sonradan değiştirebilirsiniz."),
     form
   );
 
@@ -1550,6 +2290,10 @@ function renderAdminTab() {
   } else {
     for (const m of membersList) {
       const isSelf = currentUser && m.uid === currentUser.uid;
+      const kasaTxt = m.wallet_unlimited
+        ? "Kasa: Sınırsız"
+        : `Verilen kasa: ${whole.format(Number(m.wallet_granted_tl ?? 0))} TL`;
+      const limTxt = formatLimitSummary(m.limits);
       listCard.append(
         el("div", "bet",
           el("div", "top",
@@ -1557,18 +2301,22 @@ function renderAdminTab() {
               el("div", "mini-avatar", initialsOf(m.name, m.email)),
               el("div", "",
                 el("div", "row",
-                  el("b", "", m.name || m.email),
+                  el("b", "", m.name || displayUsername(m.email)),
                   el("span", m.role === "admin" ? "badge accent" : "badge", m.role === "admin" ? "Yönetici" : "Üye"),
                   el("span", m.active ? "res win" : "res lose", m.active ? "Aktif" : "Pasif")
                 ),
-                el("div", "who", `${displayUsername(m.email)} · ${formatTrTimestamp(m.createdAt)}`)
+                el("div", "who", `${displayUsername(m.email)} · ${formatTrTimestamp(m.createdAt)}`),
+                el("div", "who", `${kasaTxt}${limTxt !== "Limitsiz" ? ` · Limit: ${limTxt}` : ""}`)
               )
             ),
-            isSelf ? el("span", "badge", "Siz") : btn(
-              adminFormState.togglingUid === m.uid ? "…" : (m.active ? "Pasif Yap" : "Etkinleştir"),
-              m.active ? "btn sm danger" : "btn sm",
-              () => toggleMemberActive(m),
-              { disabled: adminFormState.togglingUid !== null }
+            el("div", "row",
+              btn("Kasa / Limit", "btn sm", () => openWalletModal(m)),
+              isSelf ? el("span", "badge", "Siz") : btn(
+                adminFormState.togglingUid === m.uid ? "…" : (m.active ? "Pasif Yap" : "Etkinleştir"),
+                m.active ? "btn sm danger" : "btn sm",
+                () => toggleMemberActive(m),
+                { disabled: adminFormState.togglingUid !== null }
+              )
             )
           )
         )

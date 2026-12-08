@@ -125,6 +125,72 @@ def _shown_payout(bet_type, combo, stake, payout):
     return payout / stake * UNIT.get(BET.get(bet_type), 1.0) * n
 
 
+PERSONA_META = {
+    "Değerci Deniz": ("Ganyan", "Model ihtimali AGF'den belirgin yüksek değer atları", False),
+    "Stratejik Selin": ("Ganyan", "Değerci'nin atlarına çeyrek Kelly oranıyla bahis", False),
+    "Dengeli Derya": ("Plase", "Değerci'nin değer atlarına ilk 2 (plase)", False),
+    "Plase Pınar": ("Plase", "Modelin en emin olduğu koşularda 1. tercih plase", False),
+    "Mantıklı Mehmet": ("Ganyan", "Modelin en emin olduğu koşularda 1. tercih ganyan", False),
+    "Temkinli Tarık": ("Ganyan", "Günün en güçlü favorileri (piyasa/oran)", False),
+    "Cesur Cemal": ("Ganyan", "Kalabalık sahada 10+ oranlı sürpriz denemesi", False),
+    "Bitik Bilal": ("Ganyan", "İlk 6 koşuda favori; kaybettikçe bahsi 2'ye katlar (katlama riski)", True),
+    "İkili İlhan": ("İkili", "Modelin ilk 2 tercihi (sırasız)", False),
+    "Sıralı Sibel": ("Sıralı İkili", "Modelin 1. ve 2. tercihi sırasıyla", False),
+    "Üçlü Ümit": ("Üçlü", "Modelin ilk 3 tercihinin 6 sırası", False),
+    "Çifte Çağla": ("Çifte", "Art arda iki koşuda modelin 1. tercihleri", False),
+    "Altılı Ayşe": ("Altılı", "Model olasılıklarıyla en çok 200 TL'lik altılı kuponu", False),
+    "Kuponcu Kemal": ("Altılı", "Halkın AGF paylarıyla en çok 200 TL'lik altılı kuponu", False),
+    "Rastgele Remzi": ("Ganyan", "Kontrol grubu: rastgele koşu, rastgele at", False),
+}
+
+
+def _persona_scorecard(state_conn, tracks):
+    """15 sanal kumarbazın sabah (B_sabah_v10) ve canlı (C_canli_v10) izlerindeki ayrı karneleri."""
+    agg = {}
+    rows = state_conn.execute(
+        "SELECT track, persona, stake_tl, settled, win, payout_tl FROM vb_bets "
+        f"WHERE track IN (?, ?) AND bet_type NOT IN ({','.join('?' * len(EXTRA_TYPES))})",
+        (*tracks, *EXTRA_TYPES),
+    )
+    for track, persona, stake, settled, win, payout in rows:
+        if settled and win is None:
+            continue
+        kind = "morning" if track == tracks[0] else "live"
+        st = agg.setdefault(persona, {}).setdefault(kind, {"n": 0, "hit": 0, "wait": 0, "stake": 0.0, "ret": 0.0})
+        if not settled:
+            st["wait"] += 1
+            continue
+        st["n"] += 1
+        st["hit"] += int(win or 0)
+        st["stake"] += float(stake or 0.0)
+        st["ret"] += float(payout or 0.0)
+
+    out = []
+    ordered_names = list(PERSONA_META) + [p for p in sorted(agg) if p not in PERSONA_META]
+    for name in ordered_names:
+        if name not in agg:
+            continue
+        bet_lbl, rule, is_mart = PERSONA_META.get(name, ("", "", False))
+        item = {"persona": name, "bet": bet_lbl, "rule": rule, "martingale": is_mart}
+        for kind in ("morning", "live"):
+            st = agg[name].get(kind)
+            if not st:
+                continue
+            net = round(st["ret"] - st["stake"], 2)
+            roi = round((net / st["stake"]) * 100.0, 1) if st["stake"] > 0 else None
+            item[kind] = {
+                "n": st["n"],
+                "hit": st["hit"],
+                "wait": st["wait"],
+                "stake": round(st["stake"], 2),
+                "ret": round(st["ret"], 2),
+                "net": net,
+                "roi": roi,
+            }
+        out.append(item)
+    return out
+
+
 def _scorecard(state_conn, tracks):
     """Gün gün karne: sayfadaki iki izin sonuçlanan paralı bahisleri. Parasız ek türler ve sayılmayanlar girmez.
 
@@ -435,6 +501,7 @@ def page_data(main_conn, state_conn, date_str, now=None, track="B_sabah_v10", li
         "pools": _day_pools(main_conn, races, date_str, prog_dir=prog_dir),
         "late": late,
         "karne": _scorecard(state_conn, (track, live_track)),
+        "personas_karne": _persona_scorecard(state_conn, (track, live_track)),
     }
 
 def build_messages(main_conn, state_conn, date_str, track, offers=None):
