@@ -2125,3 +2125,6 @@
 [16:48:53] v10_hlb: 11 koşu için 122 tahmin yazıldı [İstanbul 17:00 (mtp=14.6m, S=86%, G=86%), İstanbul 17:30 (mtp=44.6m, S=100%, G=100%), Şanlıurfa 17:45 (mtp=59.6m, S=91%, G=100%), İstanbul 18:00 (mtp=74.6m, S=73%, G=100%), Şanlıurfa 18:30 (mtp=104.6m, S=100%, G=100%), Şanlıurfa 19:00 (mtp=134.6m, S=91%, G=100%), Şanlıurfa 19:30 (mtp=164.6m, S=93%, G=100%), Şanlıurfa 20:00 (mtp=194.6m, S=100%, G=100%), Şanlıurfa 20:30 (mtp=224.6m, S=100%, G=100%), Şanlıurfa 21:00 (mtp=254.6m, S=100%, G=91%), Şanlıurfa 21:30 (mtp=284.6m, S=100%, G=93%)]
 [virtual_bayi] place-late (Şanlıurfa): 14 yeni kupon
 [virtual_bayi] place-live: 0 yeni bahis (C_canli_v10)
+[virtual_bayi] live-results: 1 yeni sonuç/altılı yazıldı
+[virtual_bayi] settle: 9 bahis sonuçlandı, 2 boş (oynanmamış) sayıldı
+[virtual_bayi] place-live: 0 yeni bahis (C_canli_v10)
