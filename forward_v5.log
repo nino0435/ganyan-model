@@ -2064,3 +2064,17 @@
 [virtual_bayi] place-a toplam: 175 yeni bahis
 [virtual_bayi] settle: 166 bahis sonuçlandı, 5 boş (oynanmamış) sayıldı
 [09:40:48] Günlük güncelleme başlıyor (2026-12-09)...
+[09:41:52] tjk güncellendi (2026-12-08 sonuç=17, 2026-12-09 koşu=16)
+[09:42:26] yenibeygir güncellendi (2026-12-07..2026-12-08: yeni_koşu=33, hız_dolu=0)
+[09:55:01] yenibeygir galop güncellendi (2026-12-03..2026-12-09: koşu=106 at=1107 galop=10952 (yeni=780) eşleşmeyen_at=0 hata=6)
+[10:03:49] prewarm v7_tcjp: hazır (2026-12-09, satır=637983, 504.4s)
+[10:12:02] prewarm v8_an: hazır (2026-12-09, satır=637983, 493.0s)
+[10:20:56] prewarm v9_kssb: hazır (2026-12-09, satır=637983, 533.7s)
+[10:30:05] prewarm v10_hlb: hazır (2026-12-09, satır=637983, 548.7s)
+[virtual_bayi] settle: 0 bahis sonuçlandı, 0 boş (oynanmamış) sayıldı
+[virtual_bayi] sabah tahmini çalıştırılıyor: /opt/hostedtoolcache/Python/3.14.10/x64/bin/python /home/runner/work/ts-eval-26/ts-eval-26/scripts/forward_v5.py --date 2026-12-09 --db data/ganyan.db --out data/forward_models/2026-12-09_vb_morning.db --models fund_06,v10_hlb --model-cache-dir data/forward_models --due-max-min 100000000 --once
+[10:37:20] fund_06: 16 koşu için 171 tahmin yazıldı [İstanbul 14:30 (mtp=239.8m, S=91%, G=100%), İstanbul 15:00 (mtp=269.8m, S=80%, G=100%), İstanbul 15:30 (mtp=299.8m, S=100%, G=100%), İstanbul 16:00 (mtp=329.8m, S=100%, G=100%), İstanbul 16:30 (mtp=359.8m, S=100%, G=78%), İstanbul 17:00 (mtp=389.8m, S=86%, G=86%), İstanbul 17:30 (mtp=419.8m, S=100%, G=100%), Şanlıurfa 17:45 (mtp=434.8m, S=91%, G=100%), İstanbul 18:00 (mtp=449.8m, S=73%, G=100%), Şanlıurfa 18:30 (mtp=479.8m, S=100%, G=100%), Şanlıurfa 19:00 (mtp=509.8m, S=91%, G=100%), Şanlıurfa 19:30 (mtp=539.8m, S=93%, G=100%), Şanlıurfa 20:00 (mtp=569.8m, S=100%, G=100%), Şanlıurfa 20:30 (mtp=599.8m, S=100%, G=100%), Şanlıurfa 21:00 (mtp=629.8m, S=100%, G=91%), Şanlıurfa 21:30 (mtp=659.8m, S=100%, G=93%)]
+[10:37:20] v10_hlb: 16 koşu için 171 tahmin yazıldı [İstanbul 14:30 (mtp=239.8m, S=91%, G=100%), İstanbul 15:00 (mtp=269.8m, S=80%, G=100%), İstanbul 15:30 (mtp=299.8m, S=100%, G=100%), İstanbul 16:00 (mtp=329.8m, S=100%, G=100%), İstanbul 16:30 (mtp=359.8m, S=100%, G=78%), İstanbul 17:00 (mtp=389.8m, S=86%, G=86%), İstanbul 17:30 (mtp=419.8m, S=100%, G=100%), Şanlıurfa 17:45 (mtp=434.8m, S=91%, G=100%), İstanbul 18:00 (mtp=449.8m, S=73%, G=100%), Şanlıurfa 18:30 (mtp=479.8m, S=100%, G=100%), Şanlıurfa 19:00 (mtp=509.8m, S=91%, G=100%), Şanlıurfa 19:30 (mtp=539.8m, S=93%, G=100%), Şanlıurfa 20:00 (mtp=569.8m, S=100%, G=100%), Şanlıurfa 20:30 (mtp=599.8m, S=100%, G=100%), Şanlıurfa 21:00 (mtp=629.8m, S=100%, G=91%), Şanlıurfa 21:30 (mtp=659.8m, S=100%, G=93%)]
+[virtual_bayi] place-b (B_sabah_fund06): 16 koşu, 62 yeni bahis
+[virtual_bayi] place-b (B_sabah_v10): 16 koşu, 50 yeni bahis
+[virtual_bayi] place-b (B_sabah_v10): 30 diğer tür bahsi
