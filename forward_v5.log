@@ -2174,3 +2174,9 @@
 [virtual_bayi] live-results: 1 yeni sonuç/altılı yazıldı
 [virtual_bayi] settle: 18 bahis sonuçlandı, 0 boş (oynanmamış) sayıldı
 [virtual_bayi] place-live: 0 yeni bahis (C_canli_v10)
+[18:55:28] v7_tcjp: 1 koşu için 10 tahmin yazıldı [Şanlıurfa 19:00 (mtp=7.5m, S=90%, G=100%)]
+[18:55:28] v8_an: 1 koşu için 10 tahmin yazıldı [Şanlıurfa 19:00 (mtp=7.5m, S=90%, G=100%)]
+[18:55:28] v9_kssb: 1 koşu için 10 tahmin yazıldı [Şanlıurfa 19:00 (mtp=7.5m, S=90%, G=100%)]
+[18:55:28] v10_hlb: 1 koşu için 10 tahmin yazıldı [Şanlıurfa 19:00 (mtp=7.5m, S=90%, G=100%)]
+[18:55:28] fund_06: 1 koşu için 10 tahmin yazıldı [Şanlıurfa 19:00 (mtp=7.5m, S=90%, G=100%)]
+[virtual_bayi] place-live: 11 yeni bahis (C_canli_v10)
