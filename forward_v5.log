@@ -2150,3 +2150,6 @@
 [17:40:45] v10_hlb: 1 koşu için 11 tahmin yazıldı [Şanlıurfa 17:45 (mtp=7.2m, S=91%, G=100%)]
 [17:40:45] fund_06: 1 koşu için 11 tahmin yazıldı [Şanlıurfa 17:45 (mtp=7.2m, S=91%, G=100%)]
 [virtual_bayi] place-live: 11 yeni bahis (C_canli_v10)
+[virtual_bayi] live-results: 1 yeni sonuç/altılı yazıldı
+[virtual_bayi] settle: 13 bahis sonuçlandı, 9 boş (oynanmamış) sayıldı
+[virtual_bayi] place-live: 0 yeni bahis (C_canli_v10)
