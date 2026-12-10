@@ -575,7 +575,27 @@ sizeBtn.addEventListener("click", () => {
 sizeState();
 
 // ---------------------------------------------------------------- giriş, çıkış & profil diyaloğu
+const topbarEl = document.getElementById("topbar");
+const brandHomeEl = document.getElementById("brand-home");
 const authGate = document.getElementById("auth-gate");
+
+function goHome() {
+  if (currentUser) {
+    const needDraw = tab !== "races" || racesFilter !== "all";
+    tab = "races";
+    racesFilter = "all";
+    if (needDraw) draw();
+  }
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+brandHomeEl?.addEventListener("click", (e) => {
+  e.preventDefault();
+  goHome();
+});
+topbarEl?.addEventListener("click", (e) => {
+  if (e.target.closest("a, button, .header-actions")) return;
+  goHome();
+});
 const appEl = document.getElementById("app");
 const navSlot = document.getElementById("nav-slot");
 const statusEl = document.getElementById("status");
