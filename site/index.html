@@ -602,6 +602,30 @@ select.input{
   font-weight:800;font-size:.85rem;
 }
 
+/* Admin Global Karne */
+.gk-rank{
+  display:inline-flex;align-items:center;justify-content:center;
+  min-width:26px;height:26px;padding:0 6px;border-radius:8px;flex:none;
+  background:var(--chip);color:var(--ink);font-size:.78rem;font-weight:800;
+  font-variant-numeric:tabular-nums;
+}
+.gk-rank.win{background:var(--accent-soft);color:var(--accent)}
+.gk-rank.lose{background:var(--live-soft);color:var(--lose)}
+.gk-pick-btn{
+  width:100%;text-align:left;background:transparent;border:0;border-top:1px solid var(--line);
+  padding:10px 4px;cursor:pointer;display:flex;justify-content:space-between;align-items:center;gap:10px;
+  border-radius:8px;transition:background-color .12s;
+}
+.gk-pick-btn:first-of-type{margin-top:8px}
+.gk-pick-btn:hover{background:var(--card-subtle)}
+.gk-type-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.gk-type-chip{
+  display:inline-flex;align-items:center;gap:6px;padding:4px 9px;border-radius:9px;
+  background:var(--card-subtle);border:1px solid var(--line);
+  font-size:.78rem;font-weight:650;font-variant-numeric:tabular-nums;
+}
+.gk-detail{margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
+
 /* Native dialogs (confirm & profile) */
 dialog{
   max-width:420px;width:calc(100% - 28px);padding:20px;border-radius:16px;

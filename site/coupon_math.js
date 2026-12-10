@@ -497,6 +497,199 @@ export function buildPersonalKarne(coupons, dayResultsByDate) {
   return { total, days };
 }
 
+function couponTypeLabel(coupon) {
+  const kind = String(coupon?.kind || "").toLowerCase();
+  const raw = String(coupon?.bet_name || "").trim();
+  if (kind === "altili" || raw.toUpperCase().includes("ALTILI")) return "ALTILI";
+  if (raw) {
+    // "1. 3'LÜ GANYAN" -> "3'LÜ GANYAN", "1. ÇİFTE" -> "ÇİFTE" gibi tekilleştir
+    return raw.replace(/^\d+\.\s*/, "").toUpperCase();
+  }
+  const map = {
+    g3: "3'LÜ GANYAN",
+    g4: "4'LÜ GANYAN",
+    g5: "5'Lİ GANYAN",
+    g7: "7'Lİ GANYAN",
+    p7: "7'Lİ PLASE",
+    single: "TEKİL",
+  };
+  return map[kind] || "DİĞER";
+}
+
+function subtractDaysStr(dateStr, daysBack) {
+  const [y, m, d] = dateStr.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  dt.setUTCDate(dt.getUTCDate() - daysBack);
+  return dt.toISOString().slice(0, 10);
+}
+
+/**
+ * Tüm üyelerin kuponlarını tek bir admin Global Karnesi halinde toplar.
+ * members: Array<{ uid, name, email, role, active, wallet_granted_tl, wallet_unlimited, limits }>
+ * couponsByUid: Record<string, Array<Coupon>>
+ * opts: { period: "all" | "7d" | "30d", minCoupons: number, nowMs: number }
+ */
+export function buildGlobalKarne(members, couponsByUid, dayResultsByDate, {
+  period = "all",
+  minCoupons = 0,
+  nowMs = Date.now(),
+} = {}) {
+  const todayStr = istanbulDateStr(nowMs);
+  const minDateStr =
+    period === "7d" ? subtractDaysStr(todayStr, 6)
+    : period === "30d" ? subtractDaysStr(todayStr, 29)
+    : null;
+  const minN = Math.max(0, Number(minCoupons) || 0);
+
+  const summary = {
+    totalMembers: (members || []).length,
+    activePlayers: 0,
+    settledPlayers: 0,
+    winners: 0,
+    losers: 0,
+    n: 0,
+    hit: 0,
+    wait: 0,
+    lateCount: 0,
+    stake: 0,
+    ret: 0,
+    net: 0,
+    hitRate: null,
+    roi: null,
+  };
+
+  const rows = [];
+
+  for (const m of members || []) {
+    const allCoupons = (couponsByUid && couponsByUid[m.uid]) || [];
+    const filtered = minDateStr
+      ? allCoupons.filter((c) => {
+          const cDay = c.date || (c.created_at_ms ? istanbulDateStr(c.created_at_ms) : "");
+          return cDay && cDay >= minDateStr;
+        })
+      : allCoupons;
+
+    const pk = buildPersonalKarne(filtered, dayResultsByDate || {});
+    const wallet = computeWalletStatus(m, allCoupons, dayResultsByDate || {}, nowMs);
+
+    const byTypeMap = new Map();
+    let lastDate = "";
+    for (const c of filtered) {
+      if (c.date && c.date > lastDate) lastDate = c.date;
+      const ev = evaluateSavedCoupon(c, (dayResultsByDate || {})[c.date]);
+      if (ev.late || ev.status === "void" || ev.status === "pending") continue;
+      const lbl = couponTypeLabel(c);
+      const cur = byTypeMap.get(lbl) || { type: lbl, n: 0, hit: 0, stake: 0, ret: 0, net: 0 };
+      const stake = Number(c.cost_tl || 0);
+      const ret = Number(ev.payout || 0);
+      cur.n += 1;
+      if (ev.status === "win") cur.hit += 1;
+      cur.stake = round2(cur.stake + stake);
+      cur.ret = round2(cur.ret + ret);
+      cur.net = round2(cur.ret - cur.stake);
+      byTypeMap.set(lbl, cur);
+    }
+
+    const byType = [...byTypeMap.values()].sort((a, b) => b.n - a.n || b.net - a.net);
+    const t = pk.total;
+    const hitRate = t.n > 0 ? round2((100 * t.hit) / t.n) : null;
+    const roi = t.stake > 0 ? round2((100 * t.net) / t.stake) : null;
+
+    if (t.n > 0 || t.wait > 0) summary.activePlayers += 1;
+    if (t.n > 0) summary.settledPlayers += 1;
+    summary.n += t.n;
+    summary.hit += t.hit;
+    summary.wait += t.wait;
+    summary.lateCount += t.lateCount;
+    summary.stake = round2(summary.stake + t.stake);
+    summary.ret = round2(summary.ret + t.ret);
+    summary.net = round2(summary.ret - summary.stake);
+
+    if (t.n >= Math.max(1, minN)) {
+      if (t.net > 0) summary.winners += 1;
+      else if (t.net < 0) summary.losers += 1;
+    }
+
+    rows.push({
+      uid: m.uid,
+      member: m,
+      n: t.n,
+      hit: t.hit,
+      wait: t.wait,
+      lateCount: t.lateCount,
+      stake: t.stake,
+      ret: t.ret,
+      net: t.net,
+      hitRate,
+      roi,
+      lastDate,
+      wallet,
+      byType,
+      coupons: filtered,
+      days: pk.days,
+    });
+  }
+
+  summary.hitRate = summary.n > 0 ? round2((100 * summary.hit) / summary.n) : null;
+  summary.roi = summary.stake > 0 ? round2((100 * summary.net) / summary.stake) : null;
+
+  const eligible = rows.filter((r) => r.n >= Math.max(1, minN));
+  const topWinners = eligible
+    .filter((r) => r.net > 0)
+    .sort((a, b) => b.net - a.net || (b.roi ?? -9999) - (a.roi ?? -9999) || b.n - a.n)
+    .slice(0, 3);
+  const topLosers = eligible
+    .filter((r) => r.net < 0)
+    .sort((a, b) => a.net - b.net || (a.roi ?? 9999) - (b.roi ?? 9999) || b.n - a.n)
+    .slice(0, 3);
+
+  const visibleRows = minN > 0 ? rows.filter((r) => r.n >= minN) : rows;
+
+  return {
+    period,
+    minCoupons: minN,
+    summary,
+    rows,
+    visibleRows,
+    topWinners,
+    topLosers,
+  };
+}
+
+/**
+ * Global karne satırlarını istenen kritere göre sıralar (sonuçlanan kuponu olmayanlar her zaman sonda).
+ * sortKey: "net_desc" | "net_asc" | "roi_desc" | "roi_asc" | "hit_desc" | "n_desc"
+ */
+export function sortGlobalKarneRows(rows, sortKey = "net_desc") {
+  const arr = [...(rows || [])];
+  arr.sort((a, b) => {
+    const aHas = a.n > 0 ? 1 : 0;
+    const bHas = b.n > 0 ? 1 : 0;
+    if (aHas !== bHas) return bHas - aHas;
+    if (!aHas && !bHas) {
+      return (b.wait - a.wait) || String(a.member?.name || a.member?.email || "").localeCompare(String(b.member?.name || b.member?.email || ""), "tr");
+    }
+    if (sortKey === "net_asc") {
+      return (a.net - b.net) || ((a.roi ?? 9999) - (b.roi ?? 9999)) || (b.n - a.n);
+    }
+    if (sortKey === "roi_desc") {
+      return ((b.roi ?? -9999) - (a.roi ?? -9999)) || (b.net - a.net) || (b.n - a.n);
+    }
+    if (sortKey === "roi_asc") {
+      return ((a.roi ?? 9999) - (b.roi ?? 9999)) || (a.net - b.net) || (b.n - a.n);
+    }
+    if (sortKey === "hit_desc") {
+      return ((b.hitRate ?? -1) - (a.hitRate ?? -1)) || (b.n - a.n) || (b.net - a.net);
+    }
+    if (sortKey === "n_desc") {
+      return (b.n - a.n) || (b.net - a.net);
+    }
+    // default: net_desc
+    return (b.net - a.net) || ((b.roi ?? -9999) - (a.roi ?? -9999)) || (b.n - a.n);
+  });
+  return arr;
+}
+
 function istanbulDateStr(ms) {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Istanbul" }).format(new Date(ms));
 }

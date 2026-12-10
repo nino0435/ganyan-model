@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   allocateCoupon,
+  buildGlobalKarne,
   buildPersonalKarne,
   checkCouponAffordability,
   collectValueOpportunities,
@@ -11,6 +12,7 @@ import {
   generateCouponPlan,
   isCouponClosed,
   runnerValueInfo,
+  sortGlobalKarneRows,
 } from "../site/coupon_math.js";
 
 function sampleLegs() {
@@ -314,5 +316,117 @@ test("runnerValueInfo ve collectValueOpportunities: değer eşiği, koşmayan d�
   assert.equal(opps[1].race.id, "2026-12-08_Adana_1");
   assert.equal(opps[1].confirmed, false);
   assert.equal(opps[1].runner.n, 1);
+});
+
+test("buildGlobalKarne & sortGlobalKarneRows: dönem filtresi, min kupon, kazanan/kaybeden, geç kayıt ve tür kırılımı", () => {
+  const nowMs = Date.parse("2026-12-10T18:00:00+03:00");
+  const dayRes = {
+    "2026-11-01": {
+      races: { "2026-11-01_Bursa_1": { status: "result", finish: [1], scratched: [], ganyan: { "1": 5.0 } } },
+      altili: [], bets: {},
+    },
+    "2026-12-08": {
+      races: { "2026-12-08_Bursa_1": { status: "result", finish: [4, 2], scratched: [], ganyan: { "4": 4.0 } } },
+      altili: [],
+      bets: { "2026-12-08_Bursa_1": { "PLASE": [["4", 1.8], ["2", 2.0]] } },
+    },
+    "2026-12-10": {
+      races: { "2026-12-10_Bursa_1": { status: "scheduled", finish: [], scratched: [], ganyan: {} } },
+      altili: [], bets: {},
+    },
+  };
+
+  const members = [
+    { uid: "u1", name: "Kazanan Kemal", email: "kemal@ganyan.uye", role: "member", active: true, wallet_granted_tl: 1000, wallet_unlimited: false, limits: {} },
+    { uid: "u2", name: "Kaybeden Kadir", email: "kadir@ganyan.uye", role: "member", active: true, wallet_granted_tl: 1000, wallet_unlimited: false, limits: {} },
+    { uid: "u3", name: "Yeni Yeliz", email: "yeliz@ganyan.uye", role: "member", active: true, wallet_granted_tl: 1000, wallet_unlimited: false, limits: {} },
+    { uid: "u4", name: "Pasif Pelin", email: "pelin@ganyan.uye", role: "member", active: false, wallet_granted_tl: 1000, wallet_unlimited: false, limits: {} },
+  ];
+
+  const mkSingle = (date, betName, horse, cost, createdIso, firstPost = "14:00") => ({
+    date,
+    kind: "single",
+    city: "Bursa",
+    bet_name: betName,
+    first_post: firstPost,
+    race_ids: [`${date}_Bursa_1`],
+    legs: [{ race_id: `${date}_Bursa_1`, no: 1, horses: [horse] }],
+    combos: 1,
+    unit_tl: cost,
+    cost_tl: cost,
+    created_at_ms: Date.parse(createdIso),
+  });
+
+  const couponsByUid = {
+    // u1: 1 Kasım'da +400 net (100->500), 8 Aralık'ta GANYAN +300 net (100->400) ve PLASE +100 net (100->200), +1 geç kayıt dışlanmalı
+    u1: [
+      mkSingle("2026-11-01", "GANYAN", 1, 100, "2026-11-01T13:00:00+03:00"),
+      mkSingle("2026-12-08", "GANYAN", 4, 100, "2026-12-08T13:00:00+03:00"),
+      mkSingle("2026-12-08", "PLASE", 2, 100, "2026-12-08T13:10:00+03:00"),
+      mkSingle("2026-12-08", "GANYAN", 4, 500, "2026-12-08T14:15:00+03:00"), // geç kayıt!
+    ],
+    // u2: 8 Aralık'ta 2 kaybeden ganyan (-250 TL)
+    u2: [
+      mkSingle("2026-12-08", "GANYAN", 2, 150, "2026-12-08T13:00:00+03:00"),
+      mkSingle("2026-12-08", "GANYAN", 2, 100, "2026-12-08T13:05:00+03:00"),
+    ],
+    // u3: yalnız bekleyen kupon
+    u3: [
+      mkSingle("2026-12-10", "GANYAN", 1, 50, "2026-12-10T13:00:00+03:00"),
+    ],
+    // u4: hiç kupon yok
+    u4: [],
+  };
+
+  // Tüm zamanlar
+  const gAll = buildGlobalKarne(members, couponsByUid, dayRes, { period: "all", minCoupons: 0, nowMs });
+  assert.equal(gAll.summary.totalMembers, 4);
+  assert.equal(gAll.summary.activePlayers, 3);
+  assert.equal(gAll.summary.settledPlayers, 2);
+  assert.equal(gAll.summary.n, 5);
+  assert.equal(gAll.summary.hit, 3);
+  assert.equal(gAll.summary.wait, 1);
+  assert.equal(gAll.summary.lateCount, 1);
+  assert.equal(gAll.summary.stake, 550);
+  assert.equal(gAll.summary.ret, 1100);
+  assert.equal(gAll.summary.net, 550);
+  assert.equal(gAll.summary.roi, 100);
+  assert.equal(gAll.summary.winners, 1);
+  assert.equal(gAll.summary.losers, 1);
+  assert.equal(gAll.topWinners[0].uid, "u1");
+  assert.equal(gAll.topLosers[0].uid, "u2");
+
+  // Bahis türü kırılımı (u1: GANYAN 2/2, PLASE 1/1)
+  const u1Row = gAll.rows.find((r) => r.uid === "u1");
+  assert.equal(u1Row.byType.length, 2);
+  assert.equal(u1Row.byType[0].type, "GANYAN");
+  assert.equal(u1Row.byType[0].n, 2);
+  assert.equal(u1Row.byType[0].net, 700);
+  assert.equal(u1Row.byType[1].type, "PLASE");
+  assert.equal(u1Row.byType[1].net, 100);
+  // Güncel kasa: 1000 - 300 + 1100 = 1800 (geç kayıt hariç)
+  assert.equal(u1Row.wallet.balance, 1800);
+
+  // Son 7 gün (1 Kasım hariç kalır -> u1 yalnız 8 Aralık: stake 200, ret 600, net +400)
+  const g7 = buildGlobalKarne(members, couponsByUid, dayRes, { period: "7d", minCoupons: 0, nowMs });
+  const u1_7 = g7.rows.find((r) => r.uid === "u1");
+  assert.equal(u1_7.n, 2);
+  assert.equal(u1_7.net, 400);
+  assert.equal(g7.summary.n, 4);
+  assert.equal(g7.summary.net, 150);
+
+  // Minimum 3 kupon filtresi -> u1 (3 kupon) kalır, u2 (2 kupon) visibleRows ve topLosers dışına çıkar
+  const gMin3 = buildGlobalKarne(members, couponsByUid, dayRes, { period: "all", minCoupons: 3, nowMs });
+  assert.equal(gMin3.visibleRows.length, 1);
+  assert.equal(gMin3.visibleRows[0].uid, "u1");
+  assert.equal(gMin3.topLosers.length, 0);
+
+  // Sıralama kontrolü: net_asc en çok kaybedeni başa alır, n=0 olanlar yine sonda (bekleyen u3, boş u4'ten önce)
+  const asc = sortGlobalKarneRows(gAll.visibleRows, "net_asc");
+  assert.deepEqual(asc.map((r) => r.uid), ["u2", "u1", "u3", "u4"]);
+  const desc = sortGlobalKarneRows(gAll.visibleRows, "net_desc");
+  assert.deepEqual(desc.map((r) => r.uid), ["u1", "u2", "u3", "u4"]);
+  const byHit = sortGlobalKarneRows(gAll.visibleRows, "hit_desc");
+  assert.deepEqual(byHit.map((r) => r.uid), ["u1", "u2", "u3", "u4"]);
 });
 
