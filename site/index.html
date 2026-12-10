@@ -14,6 +14,9 @@
 <link rel="icon" type="image/png" href="favicon.png">
 <link rel="apple-touch-icon" href="logo-192.png">
 <link rel="manifest" href="manifest.webmanifest">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@700;800&display=swap" rel="stylesheet">
 <title>KENTER — Yarışı Önden Oku</title>
 <script>try {
   const t = localStorage.getItem("tema"); if (t) document.documentElement.dataset.theme = t;
@@ -97,12 +100,15 @@ html{font-size:16px;-webkit-text-size-adjust:100%}
 html[data-size=big]{font-size:19px}
 body{
   margin:0;min-height:100dvh;background:var(--bg);color:var(--ink);
-  font:1rem/1.48 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  font:1rem/1.48 "Inter",system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
   overflow-x:clip;
 }
 main{
   max-width:1120px;width:100%;margin:0 auto;
   padding:0 clamp(12px,2.6vw,28px) 56px;
+}
+@media (max-width:719px){
+  main{padding-bottom:calc(96px + env(safe-area-inset-bottom))}
 }
 
 /* Sticky top shell: marka başlığı + sekmeler birlikte sabit kalır */
@@ -132,10 +138,11 @@ main{
 }
 .brand-text{min-width:0;flex:1}
 h1{
-  font-size:clamp(1.18rem,1rem + .55vw,1.45rem);
-  font-weight:850;letter-spacing:.07em;margin:0;line-height:1.12;
+  font-family:"Plus Jakarta Sans","Inter",system-ui,sans-serif;
+  font-size:clamp(1.15rem,1rem + .5vw,1.4rem);
+  font-weight:800;letter-spacing:.06em;margin:0;line-height:1.12;
 }
-h2{font-size:1.04rem;font-weight:700;margin:0 0 8px;letter-spacing:-.01em}
+h2{font-family:"Plus Jakarta Sans","Inter",system-ui,sans-serif;font-size:1.04rem;font-weight:750;margin:0 0 8px;letter-spacing:-.015em}
 .brand-slogan{
   color:var(--soft);font-size:.82rem;font-weight:600;margin-top:2px;letter-spacing:.01em;
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
@@ -144,16 +151,37 @@ h2{font-size:1.04rem;font-weight:700;margin:0 0 8px;letter-spacing:-.01em}
   display:inline-flex;align-items:center;
   padding:5px 11px;border-radius:999px;
   background:var(--card-subtle);border:1px solid var(--line);
-  color:var(--soft);font-size:.78rem;font-weight:600;
+  color:var(--soft);font-size:.76rem;font-weight:600;
   font-variant-numeric:tabular-nums;white-space:nowrap;
 }
-@media (max-width:680px){
-  .sticky-header{padding:9px 0 8px}
-  .topbar{flex-wrap:wrap;row-gap:7px}
+.wallet-pill{
+  display:inline-flex;align-items:center;gap:5px;
+  height:36px;padding:0 11px;border-radius:999px;
+  border:1px solid var(--line);background:var(--card);color:var(--ink);
+  font-size:.78rem;font-weight:750;font-variant-numeric:tabular-nums;
+  white-space:nowrap;cursor:pointer;
+  transition:border-color .15s,background-color .15s,transform .1s;
+}
+.wallet-pill:hover{border-color:var(--accent);background:var(--card-subtle)}
+.wallet-pill:active{transform:scale(.97)}
+.wallet-pill.low{background:var(--warn);border-color:rgba(180,140,30,.4);color:var(--warn-ink)}
+@media (max-width:719px){
+  .sticky-header{padding:9px 0}
   .brand-logo{width:36px;height:36px;border-radius:9px}
-  .icon-btn,.avatar-btn{width:38px;height:38px}
-  .status-chip{order:3;width:100%;justify-content:center;padding:4px 10px;font-size:.74rem}
-  nav.tabs{margin-top:8px}
+  .brand-slogan{display:none}
+  .icon-btn,.avatar-btn{width:36px;height:36px}
+  .wallet-pill{height:34px;padding:0 9px;font-size:.74rem}
+  .status-chip{display:none}
+}
+@media (max-width:480px){
+  .topbar{gap:6px}
+  .brand{gap:6px}
+  .brand-logo{width:32px;height:32px}
+  h1{font-size:1.05rem;letter-spacing:.04em}
+  .header-actions{gap:5px}
+  .icon-btn,.avatar-btn{width:34px;height:34px}
+  .wallet-pill{height:32px;padding:0 8px;font-size:.72rem}
+  .wallet-pill svg{display:none}
 }
 .header-actions{display:flex;align-items:center;gap:8px;flex:none}
 button,input,select{font:inherit;color:inherit}
@@ -198,27 +226,43 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
 .stack > .banner,.stack > .toast{margin-top:0}
 @media (max-width:420px){.header-actions{gap:6px}}
 
-/* Segmented navigation — sabit üst kabuğun içinde, mobilde 2 satır, masaüstünde tek satır */
+/* Segmented navigation — masaüstünde üstte 4 sekme, mobilde altta sabit 4 ikonlu bar */
 nav.tabs{
-  display:flex;flex-wrap:wrap;gap:5px;align-items:stretch;
+  display:flex;gap:5px;align-items:stretch;
   margin-top:10px;padding:5px;
   background:var(--card);border:1px solid var(--line);border-radius:14px;
   box-shadow:var(--shadow);
 }
 nav.tabs button{
-  flex:1 1 30%;min-height:42px;padding:8px 6px;
+  flex:1 1 0;min-height:42px;padding:8px 12px;
   border:0;border-radius:10px;background:transparent;color:var(--soft);
-  font-size:.84rem;font-weight:600;white-space:nowrap;text-align:center;cursor:pointer;
+  display:inline-flex;align-items:center;justify-content:center;gap:7px;
+  font-size:.88rem;font-weight:650;white-space:nowrap;text-align:center;cursor:pointer;
   transition:background-color .15s,color .15s;
 }
-nav.tabs.t7 button{flex:1 1 22%;font-size:.82rem;padding:8px 4px}
 nav.tabs button:hover{color:var(--ink);background:var(--card-subtle)}
 nav.tabs button[aria-selected=true]{
-  background:var(--accent);color:var(--on-accent);font-weight:700;
+  background:var(--accent);color:var(--on-accent);font-weight:750;
 }
-@media (min-width:760px){
-  nav.tabs{flex-wrap:nowrap}
-  nav.tabs button,nav.tabs.t7 button{flex:1 1 0;font-size:.88rem;padding:8px 10px}
+nav.tabs button .nav-ico{width:17px;height:17px;flex:none;display:block}
+@media (max-width:719px){
+  #nav-slot{
+    position:fixed;bottom:0;left:0;right:0;z-index:35;
+    background:var(--card);border-top:1px solid var(--line);
+    padding:4px 6px calc(4px + env(safe-area-inset-bottom));
+    box-shadow:0 -4px 18px rgba(0,0,0,.08);
+  }
+  nav.tabs{
+    margin-top:0;padding:0;border:0;border-radius:0;box-shadow:none;background:transparent;gap:4px;
+  }
+  nav.tabs button{
+    flex-direction:column;gap:2px;min-height:50px;padding:5px 4px;border-radius:10px;
+    font-size:.7rem;font-weight:650;
+  }
+  nav.tabs button .nav-ico{width:20px;height:20px}
+  nav.tabs button[aria-selected=true]{
+    background:var(--accent-soft);color:var(--accent);
+  }
 }
 
 /* Responsive page grids */
@@ -229,8 +273,8 @@ nav.tabs button[aria-selected=true]{
 }
 .split-workspace{display:grid;grid-template-columns:1fr;gap:14px;align-items:start}
 @media (min-width:900px){
-  .split-workspace{grid-template-columns:400px minmax(0,1fr);gap:18px}
-  .sticky-col{position:sticky;top:146px}
+  .split-workspace{grid-template-columns:380px minmax(0,1fr);gap:18px}
+  .sticky-col{position:sticky;top:140px}
 }
 .kpi-grid{
   display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:10px;
@@ -430,14 +474,18 @@ select.input{
 
 /* Kupon Yap controls */
 .seg-switch{
-  display:inline-flex;gap:4px;padding:4px;border-radius:12px;
+  display:flex;flex-wrap:wrap;width:fit-content;max-width:100%;gap:4px;padding:4px;border-radius:12px;
   background:var(--card);border:1px solid var(--line);margin-bottom:14px;
 }
 .seg-switch button{
-  min-height:38px;padding:6px 14px;border:0;border-radius:9px;
+  flex:1 1 auto;min-height:38px;padding:6px 14px;border:0;border-radius:9px;
   background:transparent;color:var(--soft);font-weight:650;font-size:.88rem;cursor:pointer;
 }
 .seg-switch button[aria-pressed=true]{background:var(--accent);color:var(--on-accent)}
+@media (max-width:600px){
+  .seg-switch{width:100%}
+  .seg-switch button{padding:6px 9px;font-size:.81rem}
+}
 
 .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .pill-row{display:flex;flex-wrap:wrap;gap:6px}
@@ -496,6 +544,99 @@ select.input{
   display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;
   margin-bottom:10px;
 }
+
+/* Koşu içi KENTER Analiz Özeti & Hizalı At Tablosu */
+.analysis-box{
+  display:grid;grid-template-columns:1fr;gap:8px;
+  margin:10px 0 12px;padding:11px 12px;border-radius:12px;
+  background:var(--card-subtle);border:1px solid var(--line);
+}
+@media (min-width:560px){
+  .analysis-box.two{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+.analysis-item{display:flex;flex-direction:column;gap:4px;min-width:0}
+.analysis-item.val{
+  padding:8px 10px;border-radius:9px;background:var(--warn);color:var(--warn-ink);
+}
+.analysis-k{font-size:.71rem;font-weight:750;text-transform:uppercase;letter-spacing:.05em;color:var(--soft)}
+.analysis-item.val .analysis-k{color:var(--warn-ink);opacity:.88}
+.analysis-v{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:.9rem;font-weight:700}
+
+.runner-list{display:flex;flex-direction:column;gap:6px;margin-top:8px}
+.runner-list.cols-2{display:grid;grid-template-columns:1fr;gap:6px}
+@media (min-width:680px){
+  .runner-list.cols-2{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+.r-row{
+  width:100%;text-align:left;display:flex;align-items:center;justify-content:space-between;gap:10px;
+  padding:8px 10px;border-radius:10px;border:1px solid var(--line);background:var(--card);
+  color:var(--ink);font:inherit;transition:border-color .12s,background-color .12s;
+}
+button.r-row{cursor:pointer}
+button.r-row:hover:not(:disabled){border-color:var(--accent);background:var(--card-subtle)}
+button.r-row[aria-pressed=true]{
+  border-color:var(--accent);background:var(--accent-soft);
+  box-shadow:inset 3px 0 0 var(--accent);
+}
+button.r-row:disabled{opacity:.42;cursor:not-allowed}
+.r-row.is-out{opacity:.48}
+.r-left{display:flex;align-items:center;gap:9px;min-width:0;flex:1}
+.r-check{
+  width:18px;height:18px;border-radius:5px;border:1.5px solid var(--line-strong);
+  display:inline-flex;align-items:center;justify-content:center;flex:none;
+  font-size:.75rem;font-weight:800;color:var(--on-accent);background:var(--input-bg);
+}
+button.r-row[aria-pressed=true] .r-check{
+  border-color:var(--accent);background:var(--accent);
+}
+.r-info{min-width:0;flex:1}
+.r-title{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.r-name{font-weight:650;font-size:.88rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:170px}
+.r-meta{font-size:.74rem;color:var(--soft);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}
+.r-right{
+  display:flex;align-items:center;gap:8px;flex:none;font-variant-numeric:tabular-nums;
+}
+.prob-pair{display:flex;flex-direction:column;gap:3px;min-width:86px}
+.prob-line{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:.72rem;font-weight:700}
+.prob-line.model{color:var(--accent)}
+.prob-line.agf{color:var(--soft);font-weight:600}
+.prob-track{width:46px;height:4px;border-radius:999px;background:var(--chip);overflow:hidden;flex:none}
+.prob-fill{height:100%;border-radius:999px;background:var(--soft)}
+.prob-fill.model{background:var(--accent)}
+.r-odd{font-size:.78rem;font-weight:750;color:var(--ink);min-width:34px;text-align:right}
+.r-val{
+  padding:2px 6px;border-radius:999px;background:var(--warn);color:var(--warn-ink);
+  font-size:.69rem;font-weight:800;white-space:nowrap;
+}
+
+/* Mobil Kupon Yap sabit alt özet çubuğu */
+.builder-sticky-bar{display:none}
+@media (max-width:899px){
+  .split-workspace{padding-bottom:84px}
+  .builder-sticky-bar{
+    position:fixed;left:10px;right:10px;bottom:12px;z-index:32;
+    display:flex;align-items:center;justify-content:space-between;gap:10px;
+    padding:10px 14px;border-radius:14px;
+    background:var(--card);border:1.5px solid var(--accent);
+    box-shadow:0 8px 28px rgba(0,0,0,.22);
+    font-variant-numeric:tabular-nums;
+  }
+  .builder-sticky-meta{display:flex;flex-direction:column;min-width:0}
+  .builder-sticky-meta b{font-size:.96rem;line-height:1.15}
+  .builder-sticky-meta span{font-size:.74rem;color:var(--soft)}
+}
+@media (max-width:719px){
+  .builder-sticky-bar.has-mobile-nav{bottom:calc(68px + env(safe-area-inset-bottom))}
+}
+@media (max-width:480px){
+  .r-row{padding:7px 8px;gap:6px}
+  div.r-row{flex-wrap:wrap}
+  .r-right{gap:6px;flex-wrap:wrap;justify-content:flex-end}
+  .prob-pair{min-width:64px}
+  .prob-track{width:28px}
+  .r-name{max-width:130px}
+}
+.leg-winner{font-size:.76rem;color:var(--soft);margin-left:6px;font-weight:600}
 
 /* Koşular içi bülten (tüm koşanlar) */
 .bulten-wrap{margin-top:12px}
@@ -709,6 +850,28 @@ footer{
     <path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/>
     <path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/>
   </symbol>
+  <symbol id="ico-bulletin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/>
+    <line x1="4" y1="22" x2="4" y2="15"/>
+  </symbol>
+  <symbol id="ico-ticket" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z"/>
+    <path d="M13 5v2M13 17v2M13 11v2"/>
+  </symbol>
+  <symbol id="ico-builder" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="3" y="3" width="18" height="18" rx="3"/>
+    <path d="M12 8v8M8 12h8"/>
+  </symbol>
+  <symbol id="ico-chart" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M3 3v18h18"/>
+    <path d="M18 17V9M13 17V5M8 17v-3"/>
+  </symbol>
+  <symbol id="ico-users" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/>
+    <circle cx="9" cy="7" r="4"/>
+    <path d="M22 21v-2a4 4 0 0 0-3-3.87"/>
+    <path d="M16 3.13a4 4 0 0 1 0 7.75"/>
+  </symbol>
 </svg>
 
 <main>
@@ -723,9 +886,13 @@ footer{
       </a>
       <div class="status-chip" id="status" hidden>Oturum denetleniyor…</div>
       <div class="header-actions">
+        <button id="wallet-pill" class="wallet-pill" type="button" aria-label="Sanal Kasa ve Kuponlarım" title="Kasa & Kuponlarım" hidden></button>
         <button id="boyut" class="icon-btn" type="button" aria-label="Yazıyı büyüt" title="Yazıyı büyüt">A+</button>
         <button id="tema" class="icon-btn" type="button" aria-label="Açık / koyu tema" title="Tema değiştir">
           <svg class="ico" width="20" height="20" aria-hidden="true"><use id="tema-use" href="#ico-moon"/></svg>
+        </button>
+        <button id="admin-btn" class="icon-btn" type="button" aria-label="Üye Yönetimi" title="Üyeler & Yönetim" hidden>
+          <svg class="ico" width="20" height="20" aria-hidden="true"><use href="#ico-users"/></svg>
         </button>
         <button id="profil-btn" class="avatar-btn" type="button" aria-label="Profil bilgileri" title="Profil" hidden></button>
       </div>
@@ -822,6 +989,6 @@ footer{
   </form>
 </dialog>
 
-<script type="module" src="app.js?v=20261210-2"></script>
+<script type="module" src="app.js?v=20261210-3"></script>
 </body>
 </html>

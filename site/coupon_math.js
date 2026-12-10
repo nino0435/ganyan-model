@@ -238,9 +238,9 @@ export function generateCouponPlan(legsRunners, {
 
 export function strategyLabel(s) {
   return ({
-    model: "Model V10",
-    agf: "AGF",
-    surpriz: "Sürpriz",
+    model: "KENTER Modeli",
+    agf: "Halk (AGF)",
+    surpriz: "Sürpriz / Değer",
     sigorta: "Sigorta",
     manual: "Elle",
   })[s] || s;
