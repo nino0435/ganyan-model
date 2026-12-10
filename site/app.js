@@ -36,7 +36,7 @@ import {
   runnerValueInfo,
   sortGlobalKarneRows,
   strategyLabel,
-} from "./coupon_math.js";
+} from "./coupon_math.js?v=20261210-1";
 
 const firebaseConfig = {
   apiKey: "AIzaSyDulIBhI3sQvuTwo_XGVcfLhn1cxbKZ30Y",
@@ -95,6 +95,7 @@ const adminKarne = {
 };
 function resetAdminKarne() {
   adminView = "members";
+  if (karneView === "global") karneView = "personas";
   adminKarne.loaded = false;
   adminKarne.loading = false;
   adminKarne.error = "";
@@ -756,7 +757,7 @@ async function ensureDayResults(dates) {
       } catch {}
     })
   );
-  if (changed && (tab === "my" || tab === "builder" || (tab === "admin" && adminView === "karne"))) draw();
+  if (changed && (tab === "my" || tab === "builder" || (tab === "admin" && adminView === "karne") || (tab === "karne" && karneView === "global"))) draw();
   if (changed && profileDialog.open) renderProfileContent();
 }
 
@@ -865,7 +866,12 @@ function subscribeMembers() {
     q,
     (snap) => {
       membersList = snap.docs.map((d) => ({ uid: d.id, ...d.data() }));
-      if (tab === "admin") draw();
+      const viewingGlobal = (tab === "admin" && adminView === "karne") || (tab === "karne" && karneView === "global");
+      if (viewingGlobal && !adminKarne.loaded && !adminKarne.loading && membersList.length) {
+        loadGlobalKarne();
+      } else if (tab === "admin" || (tab === "karne" && karneView === "global")) {
+        draw();
+      }
     },
     () => {}
   );
@@ -1350,14 +1356,28 @@ function renderPersonasScorecard() {
 function autoScorecard() {
   const days = data.karne || [];
   const hasPersonas = Boolean((data.personas_karne || []).length);
+  const isAdmin = currentMember?.role === "admin";
+  if (!isAdmin && karneView === "global") karneView = "personas";
   const out = [];
 
   out.push(
     el("div", "seg-switch",
       btn(hasPersonas ? `Sanal Kumarbazlar (${data.personas_karne.length})` : "Sanal Kumarbazlar", "", () => { karneView = "personas"; draw(); }, { "aria-pressed": karneView === "personas" }),
-      btn(days.length ? `Gün Gün Sistem (${days.length})` : "Gün Gün Sistem", "", () => { karneView = "days"; draw(); }, { "aria-pressed": karneView === "days" })
+      btn(days.length ? `Gün Gün Sistem (${days.length})` : "Gün Gün Sistem", "", () => { karneView = "days"; draw(); }, { "aria-pressed": karneView === "days" }),
+      isAdmin
+        ? btn("Global Karne", "", () => {
+            karneView = "global";
+            if (!adminKarne.loaded && !adminKarne.loading) loadGlobalKarne();
+            else draw();
+          }, { "aria-pressed": karneView === "global" })
+        : null
     )
   );
+
+  if (karneView === "global" && isAdmin) {
+    out.push(...renderAdminGlobalKarne());
+    return out;
+  }
 
   if (karneView === "personas") {
     out.push(...renderPersonasScorecard());
