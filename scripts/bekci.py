@@ -32,7 +32,7 @@ GRACE = dt.timedelta(minutes=20)  # tetikten sonra bu kadar içinde çalışma b
 BUDGET_WARN_MIN = 1700  # aylık 2000 dk sınırına yaklaşma uyarısı
 # Cloud Scheduler'ın GitHub'ı tetiklemekte kullandığı ince ayarlı erişim anahtarının bitişi (.env.cron).
 # Yenileyince burayı ve ops/setup_cloud_scheduler.sh'ı yeniden çalıştır. 7 gün kala uyarır.
-PAT_EXPIRES = dt.date(2026, 12, 11)
+PAT_EXPIRES = dt.date(2027, 3, 11)
 PAT_WARN_DAYS = 7
 
 
