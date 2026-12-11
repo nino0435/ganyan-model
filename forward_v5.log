@@ -2478,3 +2478,6 @@
 [virtual_bayi] live-results: 2 yeni sonuç/altılı yazıldı
 [virtual_bayi] settle: 30 bahis sonuçlandı, 1 boş (oynanmamış) sayıldı
 [virtual_bayi] place-live: 0 yeni bahis (C_canli_v10)
+[17:34:40] v10_hlb: 6 koşu için 49 tahmin yazıldı [İzmir 19:00 (mtp=89.1m, S=33%, G=100%), İzmir 19:30 (mtp=119.1m, S=75%, G=100%), İzmir 20:00 (mtp=149.1m, S=56%, G=100%), İzmir 20:30 (mtp=179.1m, S=29%, G=86%), İzmir 21:00 (mtp=209.1m, S=40%, G=100%), İzmir 21:30 (mtp=239.1m, S=55%, G=100%)]
+[virtual_bayi] place-late (İzmir): 8 yeni kupon
+[virtual_bayi] place-live: 0 yeni bahis (C_canli_v10)
