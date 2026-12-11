@@ -2405,3 +2405,17 @@
 [virtual_bayi] place-a toplam: 199 yeni bahis
 [virtual_bayi] settle: 176 bahis sonuçlandı, 23 boş (oynanmamış) sayıldı
 [10:56:04] Günlük güncelleme başlıyor (2026-12-11)...
+[10:56:45] tjk güncellendi (2026-12-10 sonuç=16, 2026-12-11 koşu=14)
+[10:57:14] yenibeygir güncellendi (2026-12-09..2026-12-10: yeni_koşu=32, hız_dolu=0)
+[11:07:11] yenibeygir galop güncellendi (2026-12-05..2026-12-11: koşu=110 at=1167 galop=11586 (yeni=447) eşleşmeyen_at=0 hata=0)
+[11:13:55] prewarm v7_tcjp: hazır (2026-12-11, satır=638326, 383.5s)
+[11:20:17] prewarm v8_an: hazır (2026-12-11, satır=638326, 381.6s)
+[11:27:30] prewarm v9_kssb: hazır (2026-12-11, satır=638326, 433.0s)
+[11:35:26] prewarm v10_hlb: hazır (2026-12-11, satır=638326, 476.2s)
+[virtual_bayi] settle: 0 bahis sonuçlandı, 0 boş (oynanmamış) sayıldı
+[virtual_bayi] sabah tahmini çalıştırılıyor: /opt/hostedtoolcache/Python/3.14.10/x64/bin/python /home/runner/work/ts-eval-26/ts-eval-26/scripts/forward_v5.py --date 2026-12-11 --db data/ganyan.db --out data/forward_models/2026-12-11_vb_morning.db --models fund_06,v10_hlb --model-cache-dir data/forward_models --due-max-min 100000000 --once
+[11:41:33] fund_06: 12 koşu için 110 tahmin yazıldı [Bursa 14:30 (mtp=174.5m, S=91%, G=100%), Bursa 15:00 (mtp=204.5m, S=83%, G=100%), Bursa 15:30 (mtp=234.5m, S=100%, G=100%), Bursa 16:00 (mtp=264.5m, S=89%, G=89%), Bursa 16:30 (mtp=294.5m, S=75%, G=100%), Bursa 17:00 (mtp=324.5m, S=85%, G=100%), İzmir 19:00 (mtp=444.5m, S=33%, G=100%), İzmir 19:30 (mtp=474.5m, S=75%, G=100%), İzmir 20:00 (mtp=504.5m, S=56%, G=100%), İzmir 20:30 (mtp=534.5m, S=29%, G=86%), İzmir 21:00 (mtp=564.5m, S=40%, G=100%), İzmir 21:30 (mtp=594.5m, S=55%, G=100%)]
+[11:41:33] v10_hlb: 12 koşu için 110 tahmin yazıldı [Bursa 14:30 (mtp=174.5m, S=91%, G=100%), Bursa 15:00 (mtp=204.5m, S=83%, G=100%), Bursa 15:30 (mtp=234.5m, S=100%, G=100%), Bursa 16:00 (mtp=264.5m, S=89%, G=89%), Bursa 16:30 (mtp=294.5m, S=75%, G=100%), Bursa 17:00 (mtp=324.5m, S=85%, G=100%), İzmir 19:00 (mtp=444.5m, S=33%, G=100%), İzmir 19:30 (mtp=474.5m, S=75%, G=100%), İzmir 20:00 (mtp=504.5m, S=56%, G=100%), İzmir 20:30 (mtp=534.5m, S=29%, G=86%), İzmir 21:00 (mtp=564.5m, S=40%, G=100%), İzmir 21:30 (mtp=594.5m, S=55%, G=100%)]
+[virtual_bayi] place-b (B_sabah_fund06): 14 koşu, 61 yeni bahis
+[virtual_bayi] place-b (B_sabah_v10): 14 koşu, 46 yeni bahis
+[virtual_bayi] place-b (B_sabah_v10): 13 diğer tür bahsi
