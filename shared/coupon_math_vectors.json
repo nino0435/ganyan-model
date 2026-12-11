@@ -1,0 +1,86 @@
+{
+  "version": 1,
+  "allocate_cases": [
+    {
+      "name": "standard_6leg_200tl_model",
+      "legs": [
+        [{"n": 1, "p": 0.45, "agf": 40, "out": false}, {"n": 2, "p": 0.25, "agf": 30, "out": false}, {"n": 3, "p": 0.20, "agf": 15, "out": false}, {"n": 4, "p": 0.10, "agf": 15, "out": false}],
+        [{"n": 1, "p": 0.55, "agf": 50, "out": false}, {"n": 2, "p": 0.20, "agf": 25, "out": false}, {"n": 3, "p": 0.15, "agf": 15, "out": false}, {"n": 4, "p": 0.10, "agf": 10, "out": false}],
+        [{"n": 1, "p": 0.30, "agf": 20, "out": false}, {"n": 2, "p": 0.28, "agf": 35, "out": false}, {"n": 3, "p": 0.22, "agf": 25, "out": false}, {"n": 4, "p": 0.20, "agf": 20, "out": false}],
+        [{"n": 1, "p": 0.60, "agf": 55, "out": false}, {"n": 2, "p": 0.20, "agf": 25, "out": false}, {"n": 3, "p": 0.20, "agf": 20, "out": false}],
+        [{"n": 1, "p": 0.35, "agf": 35, "out": false}, {"n": 2, "p": 0.30, "agf": 20, "out": false}, {"n": 3, "p": 0.20, "agf": 25, "out": false}, {"n": 4, "p": 0.15, "agf": 20, "out": false}],
+        [{"n": 1, "p": 0.40, "agf": 40, "out": false}, {"n": 2, "p": 0.30, "agf": 30, "out": false}, {"n": 3, "p": 0.20, "agf": 15, "out": false}, {"n": 4, "p": 0.10, "agf": 15, "out": false}]
+      ],
+      "budgetTl": 200,
+      "unitTl": 1.25,
+      "strategy": "model",
+      "lockedLegs": null
+    },
+    {
+      "name": "locked_banko_hepsi_200tl",
+      "legs": [
+        [{"n": 1, "p": 0.45, "agf": 40, "out": false}, {"n": 2, "p": 0.25, "agf": 30, "out": false}, {"n": 3, "p": 0.20, "agf": 15, "out": false}],
+        [{"n": 1, "p": 0.55, "agf": 50, "out": false}, {"n": 2, "p": 0.20, "agf": 25, "out": false}, {"n": 3, "p": 0.15, "agf": 15, "out": false}],
+        [{"n": 1, "p": 0.30, "agf": 20, "out": false}, {"n": 2, "p": 0.28, "agf": 35, "out": false}, {"n": 3, "p": 0.22, "agf": 25, "out": false}, {"n": 4, "p": 0.20, "agf": 20, "out": false}],
+        [{"n": 1, "p": 0.60, "agf": 55, "out": false}, {"n": 2, "p": 0.20, "agf": 25, "out": false}, {"n": 3, "p": 0.20, "agf": 20, "out": false}],
+        [{"n": 1, "p": 0.35, "agf": 35, "out": false}, {"n": 2, "p": 0.30, "agf": 20, "out": false}, {"n": 3, "p": 0.20, "agf": 25, "out": false}],
+        [{"n": 1, "p": 0.40, "agf": 40, "out": false}, {"n": 2, "p": 0.30, "agf": 30, "out": false}, {"n": 3, "p": 0.20, "agf": 15, "out": false}]
+      ],
+      "budgetTl": 200,
+      "unitTl": 1.25,
+      "strategy": "model",
+      "lockedLegs": [null, {"horses": [3]}, {"horses": [1, 2, 3, 4]}, null, null, null]
+    }
+  ],
+  "value_cases": [
+    {
+      "runners": [
+        {"n": 1, "name": "FAV", "p": 0.40, "agf": 45, "out": false},
+        {"n": 2, "name": "VAL", "p": 0.18, "agf": 10, "out": false},
+        {"n": 3, "name": "OUT", "p": 0.25, "agf": 5, "out": true},
+        {"n": 4, "name": "LOW", "p": 0.06, "agf": 2, "out": false},
+        {"n": 5, "name": "OTHER", "p": 0.36, "agf": 43, "out": false}
+      ],
+      "expectedRatioByNo": {"1": null, "2": 1.8, "3": null, "4": null, "5": null}
+    }
+  ],
+  "settle_cases": [
+    {
+      "name": "altili_2x_misli_win",
+      "dayRes": {
+        "date": "2026-12-08",
+        "races": {
+          "2026-12-08_Bursa_1": {"status": "result", "finish": [4, 2, 7], "scratched": [], "ganyan": {"4": 3.5}},
+          "2026-12-08_Bursa_2": {"status": "result", "finish": [1, 5, 3], "scratched": [], "ganyan": {"1": 2.0}},
+          "2026-12-08_Bursa_3": {"status": "result", "finish": [2, 6, 1], "scratched": [], "ganyan": {"2": 4.2}},
+          "2026-12-08_Bursa_4": {"status": "result", "finish": [3, 1, 2], "scratched": [], "ganyan": {"3": 5.0}},
+          "2026-12-08_Bursa_5": {"status": "result", "finish": [6, 2, 4], "scratched": [], "ganyan": {"6": 2.8}},
+          "2026-12-08_Bursa_6": {"status": "result", "finish": [5, 1, 8], "scratched": [], "ganyan": {"5": 3.1}}
+        },
+        "altili": [{"city": "Bursa", "which": 1, "start": 1, "end": 6, "legs": [[4], [1], [2], [3], [6], [5]], "payout": 1000.0}],
+        "bets": {}
+      },
+      "coupon": {
+        "date": "2026-12-08",
+        "kind": "altili",
+        "city": "Bursa",
+        "bet_name": "ALTILI",
+        "first_post": "14:00",
+        "race_ids": ["2026-12-08_Bursa_1", "2026-12-08_Bursa_2", "2026-12-08_Bursa_3", "2026-12-08_Bursa_4", "2026-12-08_Bursa_5", "2026-12-08_Bursa_6"],
+        "legs": [
+          {"race_id": "2026-12-08_Bursa_1", "no": 1, "horses": [4]},
+          {"race_id": "2026-12-08_Bursa_2", "no": 2, "horses": [1]},
+          {"race_id": "2026-12-08_Bursa_3", "no": 3, "horses": [2]},
+          {"race_id": "2026-12-08_Bursa_4", "no": 4, "horses": [3]},
+          {"race_id": "2026-12-08_Bursa_5", "no": 5, "horses": [6]},
+          {"race_id": "2026-12-08_Bursa_6", "no": 6, "horses": [5]}
+        ],
+        "combos": 1,
+        "unit_tl": 2.5,
+        "cost_tl": 2.5,
+        "created_at_ms": 1796725800000
+      },
+      "expected": {"status": "win", "payout": 2000.0, "net": 1997.5, "late": false}
+    }
+  ]
+}

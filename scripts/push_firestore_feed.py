@@ -110,6 +110,122 @@ def patch_firestore_doc(project_id: str, token: str, doc_path: str, fields: dict
         raise RuntimeError(f"Firestore PATCH {doc_path} HTTP {exc.code}: {err_body}") from exc
 
 
+def _is_value_runner(runner: dict) -> bool:
+    if runner.get("out"):
+        return False
+    p = runner.get("p")
+    agf = runner.get("agf")
+    if p is None or agf is None or float(p) < 0.08:
+        return False
+    agf_prob = max(float(agf) / 100.0, 0.005)
+    return (float(p) / agf_prob) >= 1.5
+
+
+def _pick_sample_race_id(races: list[dict]) -> str | None:
+    """Örnek açık koşu: tercihen henüz sonucu girmemiş ve model olasılığı olan ilk koşu."""
+    with_p = [
+        r for r in races
+        if any(h.get("p") is not None and not h.get("out") for h in (r.get("runners") or []))
+    ]
+    if not with_p:
+        return races[0]["id"] if races else None
+    upcoming = [r for r in with_p if not (r.get("result") or [])]
+    pool = upcoming or with_p
+    starred = [r for r in pool if r.get("star")]
+    return (starred[0] if starred else pool[0])["id"]
+
+
+def build_free_feed(feed_obj: dict) -> dict:
+    """Misafir ve ücretsiz kullanıcılar için gizli model olasılıkları ve kuponları temizlenmiş besleme."""
+    races = feed_obj.get("races") or []
+    sample_id = _pick_sample_race_id(races)
+    by_city: dict[str, int] = {}
+    free_races = []
+
+    for r in races:
+        runners = r.get("runners") or []
+        val_cnt = sum(1 for h in runners if _is_value_runner(h))
+        if val_cnt == 0 and r.get("star"):
+            val_cnt = 1
+        city = r.get("city") or ""
+        if city:
+            by_city[city] = by_city.get(city, 0) + val_cnt
+
+        is_sample = r.get("id") == sample_id
+        if is_sample:
+            free_races.append({
+                **r,
+                "live": [b for b in (r.get("live") or []) if b.get("persona") != "Rastgele Rıza"],
+                "morning": [b for b in (r.get("morning") or []) if b.get("persona") != "Rastgele Rıza"],
+                "is_sample": True,
+                "value_count": val_cnt,
+            })
+        else:
+            clean_runners = [{**h, "p": None} for h in runners]
+            free_races.append({
+                "id": r.get("id"),
+                "city": city,
+                "no": r.get("no"),
+                "post": r.get("post"),
+                "info": r.get("info", ""),
+                "star": False,
+                "live": [],
+                "morning": [],
+                "result": r.get("result") or [],
+                "runners": clean_runners,
+                "is_sample": False,
+                "value_count": val_cnt,
+            })
+
+    return {
+        "date": feed_obj.get("date", ""),
+        "generated_at": feed_obj.get("generated_at", ""),
+        "sample_race_id": sample_id,
+        "value_summary": {
+            "total_count": sum(by_city.values()),
+            "by_city": by_city,
+        },
+        "races": free_races,
+        "altili": [],
+        "multi": [],
+        "pools": feed_obj.get("pools") or [],
+        "late": feed_obj.get("late") or [],
+        "karne": feed_obj.get("karne") or [],
+        "personas_karne": feed_obj.get("personas_karne") or [],
+    }
+
+
+def build_race_analysis_docs(feed_obj: dict) -> list[tuple[str, dict]]:
+    """Tekil kilit açma (AdMob SSV / Web önizleme) için koşu başına hafif analiz dokümanları."""
+    date_str = str(feed_obj.get("date", ""))
+    out = []
+    for r in (feed_obj.get("races") or []):
+        rid = r.get("id")
+        if not rid:
+            continue
+        runners = r.get("runners") or []
+        val_cnt = sum(1 for h in runners if _is_value_runner(h))
+        if val_cnt == 0 and r.get("star"):
+            val_cnt = 1
+        out.append((
+            rid,
+            {
+                "date": date_str,
+                "race_id": rid,
+                "city": r.get("city", ""),
+                "no": r.get("no"),
+                "post": r.get("post", ""),
+                "info": r.get("info", ""),
+                "star": bool(r.get("star")),
+                "value_count": val_cnt,
+                "live": [b for b in (r.get("live") or []) if b.get("persona") != "Rastgele Rıza"],
+                "morning": [b for b in (r.get("morning") or []) if b.get("persona") != "Rastgele Rıza"],
+                "runners": runners,
+            },
+        ))
+    return out
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--feed-json", help="feeds/latest belgesine yazılacak KUPON.json yolu")
@@ -144,6 +260,37 @@ def main(argv=None):
             },
         )
         print(f"[firestore] feeds/latest güncellendi ({feed_obj.get('date')}, {len(compact.encode('utf-8'))} B)")
+
+        free_obj = build_free_feed(feed_obj)
+        free_compact = json.dumps(free_obj, ensure_ascii=False, separators=(",", ":"))
+        patch_firestore_doc(
+            project_id,
+            token,
+            "feeds/free_latest",
+            {
+                "date": {"stringValue": str(free_obj.get("date", ""))},
+                "generated_at": {"stringValue": str(free_obj.get("generated_at", ""))},
+                "updated_at": {"timestampValue": now_iso},
+                "payload_json": {"stringValue": free_compact},
+            },
+        )
+        print(f"[firestore] feeds/free_latest güncellendi ({len(free_compact.encode('utf-8'))} B)")
+
+        analysis_docs = build_race_analysis_docs(feed_obj)
+        for rid, doc_obj in analysis_docs:
+            doc_compact = json.dumps(doc_obj, ensure_ascii=False, separators=(",", ":"))
+            patch_firestore_doc(
+                project_id,
+                token,
+                f"race_analysis/{rid}",
+                {
+                    "date": {"stringValue": str(doc_obj["date"])},
+                    "race_id": {"stringValue": str(rid)},
+                    "updated_at": {"timestampValue": now_iso},
+                    "payload_json": {"stringValue": doc_compact},
+                },
+            )
+        print(f"[firestore] race_analysis/* güncellendi ({len(analysis_docs)} koşu)")
 
     if args.day_results_json:
         raw_res = Path(args.day_results_json).read_text(encoding="utf-8")

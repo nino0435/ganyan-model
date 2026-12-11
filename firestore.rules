@@ -4,7 +4,7 @@ rules_version = '2';
 // Assumed Data Model (Project: ganyan-kupon, Database: (default))
 // ===============================================================
 //
-// Collection: members
+// Collection: members (Legacy Kurucu Üye allowlist & virtual wallet)
 // Document ID: {uid} (Firebase Auth UID, 1..128 chars)
 // Managed by Admin SDK and active admins (members/{uid} with active == true
 // and role == 'admin'). Contains PII (email, name) and virtual wallet config:
@@ -18,7 +18,7 @@ rules_version = '2';
 // Fields (exact 8 fields required, no extraneous fields allowed):
 //   - email: string (required, 3..120 chars, valid email format, immutable, PII)
 //   - name: string (required, 1..80 chars, PII) - member display name
-//   - active: bool (required) - allowlist gate; must be true for app access
+//   - active: bool (required) - allowlist gate; legacy active members get lifetime Pro
 //   - role: string (required, enum: member|admin) - member role
 //   - createdAt: timestamp (required, == request.time on create, immutable)
 //   - wallet_granted_tl: number (required, 0..100000000) - total virtual wallet budget
@@ -27,14 +27,41 @@ rules_version = '2';
 //             each value is null or number 0..100000000)
 //
 // Collection: feeds
-// Document ID: 'latest' (only 'latest' is readable by active members)
+// Document IDs:
+//   - 'free_latest': public guest read (allow get: if true), no list/writes
+//   - 'latest': Pro / Kurucu / Admin read only (allow get: if isProUser()), no list/writes
+// Managed exclusively by Admin SDK.
+//
+// Collection: race_analysis
+// Document ID: {raceId} (1..64 chars)
 // Managed exclusively by Admin SDK (no client writes, no listing).
-// Contains current published race/coupon feed payload.
+// Readable via get by Pro/Kurucu/Admin users OR authenticated users who have
+// an unlock document at users/{uid}/unlocks/{raceId}.
 //
 // Collection: days
 // Document ID: {dateId} matching 'YYYY-MM-DD'
 // Managed exclusively by Admin SDK (no client writes, no listing).
-// Contains per-day race program, predictions, and results payload.
+// Readable via get by any authenticated user (coupon evaluation against results).
+//
+// Collection: entitlements
+// Document ID: {uid} (Firebase Auth UID)
+// Managed exclusively by Cloud Functions / Admin SDK (no client writes, no listing).
+// Readable via get by document owner OR active admin.
+//
+// Collection: user_profiles
+// Document ID: {uid} (Firebase Auth UID, 1..128 chars)
+// Contains PII (email, display_name). Readable via get by owner OR active admin.
+// Creatable and updatable by owner with strict schema (no privilege fields).
+// Fields (exact 5 fields required, no extraneous fields allowed):
+//   - uid: string (required, must equal {uid} and request.auth.uid, immutable)
+//   - display_name: string (required, 0..80 chars, PII)
+//   - email: string (required, '' or valid email 3..120 chars, PII)
+//   - created_at: timestamp (required, == request.time on create, immutable)
+//   - updated_at: timestamp (required, == request.time on create and update)
+//
+// Collection: push_sent
+// Document ID: {raceId}
+// Admin SDK / Cloud Functions only; explicitly denied to all clients.
 //
 // Collection: users
 // Document ID: {uid}
@@ -43,9 +70,8 @@ rules_version = '2';
 // Subcollection: users/{uid}/coupons
 // Document ID: {couponId} (1..128 chars)
 // Per-user saved coupons; immutable after creation (no updates).
-// Anti-cheat lock: readable by active owner or active admin; creatable only by
-// active owner; deletable ONLY by active admins (members cannot delete losing
-// coupons to restore virtual wallet balance or period spend limits).
+// Anti-cheat lock: readable by authenticated owner or active admin; creatable
+// by authenticated owner; deletable ONLY by active admins.
 // Fields (all 16 required, no extraneous fields allowed):
 //   - uid: string (required, must equal path {uid} and request.auth.uid)
 //   - date: string (required, YYYY-MM-DD)
@@ -68,7 +94,7 @@ rules_version = '2';
 // Subcollection: users/{uid}/ledger
 // Document ID: {txId} (1..128 chars)
 // Immutable admin-written virtual wallet audit log:
-//   - read: active owner OR active admin
+//   - read: legacy active owner OR active admin
 //   - create: active admin only
 //   - update, delete: denied to all clients
 // Fields (exact 6 fields required, no extraneous fields allowed):
@@ -78,6 +104,25 @@ rules_version = '2';
 //   - note: string (required, 0..200 chars)
 //   - by_uid: string (required, must equal request.auth.uid)
 //   - created_at: timestamp (required, must equal server request.time)
+//
+// Subcollection: users/{uid}/unlocks
+// Document ID: {raceId}
+// Cloud Functions only for writes; readable by owner OR active admin.
+//
+// Subcollection: users/{uid}/daily_quota
+// Document ID: {dateId} matching 'YYYY-MM-DD'
+// Cloud Functions only for writes; readable by owner when dateId is valid ISO date.
+//
+// Subcollection: users/{uid}/devices
+// Document ID: {tokenId} (1..512 chars)
+// Push notification device tokens; readable, creatable, updatable, deletable
+// by owner only with strict bounded schema.
+// Fields (exact 5 fields required, no extraneous fields allowed):
+//   - token: string (required, 1..512 chars)
+//   - platform: string (required, enum: ios|android|web)
+//   - push_enabled: bool (required)
+//   - cities: list<string> (required, 0..15 items, each string 1..40 chars)
+//   - updated_at: timestamp (required, == request.time)
 //
 // ===============================================================
 
@@ -98,9 +143,9 @@ service cloud.firestore {
       return isAuthenticated() && request.auth.uid == userId;
     }
 
-    // Check if the signed-in user is allowlisted and active in members/{uid}.
-    // Blocks rogue self-registered Email/Password accounts and deactivated users.
-    function isActiveMember() {
+    // Check if the signed-in user is a legacy active Kurucu Üye in members/{uid}.
+    // Legacy active members retain full access and lifetime Pro entitlement.
+    function isLegacyActiveMember() {
       return isAuthenticated() &&
         exists(/databases/$(database)/documents/members/$(request.auth.uid)) &&
         get(/databases/$(database)/documents/members/$(request.auth.uid)).data.get('active', false) == true;
@@ -114,6 +159,18 @@ service cloud.firestore {
         exists(/databases/$(database)/documents/members/$(request.auth.uid)) &&
         get(/databases/$(database)/documents/members/$(request.auth.uid)).data.get('active', false) == true &&
         get(/databases/$(database)/documents/members/$(request.auth.uid)).data.get('role', '') == 'admin';
+    }
+
+    // Check if the signed-in user has Pro access via legacy Kurucu Üye status,
+    // Firebase Auth custom claim ('pro' == true), or server-managed entitlements/{uid}.
+    function isProUser() {
+      return isLegacyActiveMember() || (
+        isAuthenticated() && (
+          request.auth.token.get('pro', false) == true ||
+          (exists(/databases/$(database)/documents/entitlements/$(request.auth.uid)) &&
+           get(/databases/$(database)/documents/entitlements/$(request.auth.uid)).data.get('pro', false) == true)
+        )
+      );
     }
 
     // Verify UID field in payload matches the authenticated user on create
@@ -152,11 +209,25 @@ service cloud.firestore {
         (val == '' || (val.size() == 5 && val.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$')));
     }
 
+    // Validate race document ID length (1..64 chars)
+    function isValidRaceId(raceId) {
+      return raceId is string &&
+        raceId.size() >= 1 &&
+        raceId.size() <= 64;
+    }
+
     // Validate subcollection document ID length (coupons & ledger transactions)
     function isValidCouponId(couponId) {
       return couponId is string &&
         couponId.size() >= 1 &&
         couponId.size() <= 128;
+    }
+
+    // Validate device token document ID length
+    function isValidDeviceTokenId(tokenId) {
+      return tokenId is string &&
+        tokenId.size() >= 1 &&
+        tokenId.size() <= 512;
     }
 
     // Validate member document ID (Firebase Auth UID) length
@@ -238,6 +309,32 @@ service cloud.firestore {
         isValidLegItem(legs, 6);
     }
 
+    // Validate a single city item in devices.cities (short-circuits when out of bounds)
+    function isValidCityItem(cities, idx) {
+      return idx >= cities.size() || isValidString(cities[idx], 1, 40);
+    }
+
+    // Validate cities list for push notification subscriptions (0..15 bounded strings)
+    function isValidCitiesList(cities) {
+      return cities is list &&
+        cities.size() <= 15 &&
+        isValidCityItem(cities, 0) &&
+        isValidCityItem(cities, 1) &&
+        isValidCityItem(cities, 2) &&
+        isValidCityItem(cities, 3) &&
+        isValidCityItem(cities, 4) &&
+        isValidCityItem(cities, 5) &&
+        isValidCityItem(cities, 6) &&
+        isValidCityItem(cities, 7) &&
+        isValidCityItem(cities, 8) &&
+        isValidCityItem(cities, 9) &&
+        isValidCityItem(cities, 10) &&
+        isValidCityItem(cities, 11) &&
+        isValidCityItem(cities, 12) &&
+        isValidCityItem(cities, 13) &&
+        isValidCityItem(cities, 14);
+    }
+
     // ===============================================================
     // Domain Validators
     // ===============================================================
@@ -283,6 +380,50 @@ service cloud.firestore {
         existing.active == true &&
         data.role == 'admin' &&
         existing.role == 'admin';
+    }
+
+    // Shared field-level validator for user_profiles/{uid} (called on both create and update)
+    // Strictly forbids privilege fields (pro, founder, role, active).
+    function isValidUserProfileFields(data, expectedUid) {
+      let allowedFields = ['uid', 'display_name', 'email', 'created_at', 'updated_at'];
+
+      return hasOnlyAllowedFields(data, allowedFields) &&
+        hasRequiredFields(data, allowedFields) &&
+        isValidMemberId(expectedUid) &&
+        data.uid is string &&
+        data.uid == expectedUid &&
+        data.uid == request.auth.uid &&
+        isValidString(data.display_name, 0, 80) &&
+        (data.email == '' || isValidMemberEmail(data.email)) &&
+        data.created_at is timestamp &&
+        data.updated_at is timestamp &&
+        data.updated_at == request.time;
+    }
+
+    function isValidUserProfileCreate(data, expectedUid) {
+      return isValidUserProfileFields(data, expectedUid) &&
+        data.created_at == request.time;
+    }
+
+    function isValidUserProfileUpdate(data, existing, expectedUid) {
+      return isValidUserProfileFields(data, expectedUid) &&
+        data.uid == existing.uid &&
+        data.created_at == existing.created_at;
+    }
+
+    // Validator for users/{uid}/devices/{tokenId} (called on both create and update)
+    function isValidDevice(data) {
+      let allowedFields = ['token', 'platform', 'push_enabled', 'cities', 'updated_at'];
+
+      return hasOnlyAllowedFields(data, allowedFields) &&
+        hasRequiredFields(data, allowedFields) &&
+        isValidString(data.token, 1, 512) &&
+        data.platform is string &&
+        data.platform in ['ios', 'android', 'web'] &&
+        data.push_enabled is bool &&
+        isValidCitiesList(data.cities) &&
+        data.updated_at is timestamp &&
+        data.updated_at == request.time;
     }
 
     function isValidCoupon(data, expectedUid) {
@@ -358,7 +499,7 @@ service cloud.firestore {
     // Collection Rules
     // ===============================================================
 
-    // Active-member allowlist + virtual wallet configuration (contains PII: email, name).
+    // Legacy Kurucu Üye allowlist + virtual wallet configuration (contains PII: email, name).
     // Signed-in users may only get their own membership doc by exact UID;
     // active admins may list, get, create other members, update other members
     // (email & createdAt immutable), and update their own wallet/limits/name
@@ -379,18 +520,58 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Admin-SDK-published latest feed. Active members may only get 'latest'.
+    // Admin-SDK-published tiered feeds:
+    //   - free_latest: public guest read
+    //   - latest: Pro / Kurucu / Admin only
     match /feeds/{feedId} {
-      allow get: if isActiveMember() && feedId == 'latest';
+      allow get: if feedId == 'free_latest' || (feedId == 'latest' && isProUser());
+      allow list: if false;
+      allow create, update, delete: if false;
+    }
+
+    // Admin-SDK-published per-race analysis documents.
+    // Readable by Pro / Kurucu / Admin users or users who unlocked the specific race.
+    match /race_analysis/{raceId} {
+      allow get: if isValidRaceId(raceId) && (
+        isProUser() ||
+        (isAuthenticated() &&
+         exists(/databases/$(database)/documents/users/$(request.auth.uid)/unlocks/$(raceId)))
+      );
       allow list: if false;
       allow create, update, delete: if false;
     }
 
     // Admin-SDK-published daily race/prediction documents keyed by YYYY-MM-DD.
+    // Any signed-in user can evaluate saved coupons against official results.
     match /days/{dateId} {
-      allow get: if isActiveMember() && isValidIsoDate(dateId);
+      allow get: if isAuthenticated() && isValidIsoDate(dateId);
       allow list: if false;
       allow create, update, delete: if false;
+    }
+
+    // Server-managed Pro entitlement state (written only by Cloud Functions / Admin SDK).
+    match /entitlements/{uid} {
+      allow get: if isOwner(uid) || isActiveAdmin();
+      allow list: if false;
+      allow create, update, delete: if false;
+    }
+
+    // User profile documents (contains PII: email, display_name).
+    // Strictly owner or active admin for get; owner-only create/update with
+    // schema lockdown (no pro/founder/role/active fields).
+    match /user_profiles/{uid} {
+      allow get: if isOwner(uid) || isActiveAdmin();
+      allow list: if false;
+      allow create: if isOwner(uid) &&
+        isValidUserProfileCreate(request.resource.data, uid);
+      allow update: if isOwner(uid) &&
+        isValidUserProfileUpdate(request.resource.data, resource.data, uid);
+      allow delete: if false;
+    }
+
+    // Server-managed push notification deduplication log (Admin SDK / Cloud Functions only).
+    match /push_sent/{raceId} {
+      allow read, write: if false;
     }
 
     // Parent user namespace (no client access on users/{uid} doc itself).
@@ -398,11 +579,11 @@ service cloud.firestore {
       allow read, write: if false;
 
       // Per-user saved coupons (immutable after creation).
-      // Anti-cheat lock: active owner or active admin may read; only active owner
-      // may create; ONLY active admins may cancel/delete saved coupons.
+      // Anti-cheat lock: authenticated owner or active admin may read; only
+      // authenticated owner may create; ONLY active admins may cancel/delete.
       match /coupons/{couponId} {
-        allow read: if isActiveMember() && (isOwner(uid) || isActiveAdmin());
-        allow create: if isActiveMember() &&
+        allow read: if isAuthenticated() && (isOwner(uid) || isActiveAdmin());
+        allow create: if isAuthenticated() &&
           isOwner(uid) &&
           isValidCouponId(couponId) &&
           isValidCoupon(request.resource.data, uid);
@@ -412,11 +593,31 @@ service cloud.firestore {
 
       // Immutable admin-written virtual wallet audit ledger.
       match /ledger/{txId} {
-        allow read: if isActiveMember() && (isOwner(uid) || isActiveAdmin());
+        allow read: if isLegacyActiveMember() && (isOwner(uid) || isActiveAdmin());
         allow create: if isActiveAdmin() &&
           isValidCouponId(txId) &&
           isValidLedgerTx(request.resource.data, uid);
         allow update, delete: if false;
+      }
+
+      // Server-managed per-race ad/quota unlocks (written only by Cloud Functions).
+      match /unlocks/{raceId} {
+        allow read: if isOwner(uid) || isActiveAdmin();
+        allow write: if false;
+      }
+
+      // Server-managed daily free-user quota tracking (written only by Cloud Functions).
+      match /daily_quota/{dateId} {
+        allow read: if isOwner(uid) && isValidIsoDate(dateId);
+        allow write: if false;
+      }
+
+      // Per-user push notification device registrations.
+      match /devices/{tokenId} {
+        allow read, delete: if isOwner(uid);
+        allow create, update: if isOwner(uid) &&
+          isValidDeviceTokenId(tokenId) &&
+          isValidDevice(request.resource.data);
       }
     }
   }

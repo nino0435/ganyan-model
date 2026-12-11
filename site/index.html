@@ -638,6 +638,42 @@ button.r-row[aria-pressed=true] .r-check{
 }
 .leg-winner{font-size:.76rem;color:var(--soft);margin-left:6px;font-weight:600}
 
+/* Kilitli analiz kartı & sosyal giriş / paywall */
+.locked-wrap{
+  position:relative;border-radius:12px;overflow:hidden;border:1px dashed var(--line-strong);
+  margin:10px 0 12px;min-height:112px;
+}
+.locked-blur{filter:blur(5px);opacity:.45;pointer-events:none;user-select:none;padding:10px}
+.lock-overlay{
+  position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+  text-align:center;padding:14px;gap:8px;
+  background:rgba(242,241,236,.78);backdrop-filter:blur(2px);
+}
+:root[data-theme=dark] .lock-overlay{background:rgba(12,16,14,.78)}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme=light]) .lock-overlay{background:rgba(12,16,14,.78)}
+}
+.social-stack{display:flex;flex-direction:column;gap:9px;margin-top:6px}
+.social-btn{
+  width:100%;min-height:46px;padding:10px 14px;border-radius:11px;
+  border:1px solid var(--line-strong);background:var(--card);color:var(--ink);
+  font-weight:700;font-size:.93rem;display:inline-flex;align-items:center;justify-content:center;gap:10px;
+  cursor:pointer;transition:background-color .15s,border-color .15s;
+}
+.social-btn:hover{background:var(--card-subtle);border-color:var(--accent)}
+.social-btn.apple{background:#111513;color:#ffffff;border-color:#111513}
+.social-btn.apple:hover{background:#232a26}
+.auth-divider{
+  display:flex;align-items:center;gap:10px;margin:14px 0 10px;
+  color:var(--soft);font-size:.78rem;font-weight:600;
+}
+.auth-divider::before,.auth-divider::after{content:"";flex:1;height:1px;background:var(--line)}
+.plan-card{
+  border:1.5px solid var(--line);border-radius:12px;padding:11px 13px;
+  display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:8px;
+}
+.plan-card.best{border-color:var(--accent);background:var(--accent-soft)}
+
 /* Koşular içi bülten (tüm koşanlar) */
 .bulten-wrap{margin-top:12px}
 .bulten-row{
@@ -886,6 +922,7 @@ footer{
       </a>
       <div class="status-chip" id="status" hidden>Oturum denetleniyor…</div>
       <div class="header-actions">
+        <button id="login-open-btn" class="btn sm primary" type="button" hidden>Giriş Yap</button>
         <button id="wallet-pill" class="wallet-pill" type="button" aria-label="Sanal Kasa ve Kuponlarım" title="Kasa & Kuponlarım" hidden></button>
         <button id="boyut" class="icon-btn" type="button" aria-label="Yazıyı büyüt" title="Yazıyı büyüt">A+</button>
         <button id="tema" class="icon-btn" type="button" aria-label="Açık / koyu tema" title="Tema değiştir">
@@ -900,27 +937,27 @@ footer{
     <div id="nav-slot" hidden></div>
   </div>
 
-  <section id="auth-gate" class="card auth-shell" hidden>
-    <div class="auth-visual">
-      <div class="auth-brand-head">
-        <img class="auth-logo" src="logo-192.png" alt="KENTER" width="60" height="60">
-        <div>
-          <div class="auth-brand-title">KENTER</div>
-          <div class="auth-brand-slogan">Yarışı Önden Oku</div>
-        </div>
-      </div>
-      <ul class="auth-features">
-        <li><span class="auth-dot"></span><span><b>Canlı Bülten &amp; 7 dk Kala Analiz:</b> Koşu başlamadan hemen önce güncellenen model olasılıkları ve AGF karşılaştırması.</span></li>
-        <li><span class="auth-dot"></span><span><b>Günün Değer Fırsatları:</b> Piyasanın gözden kaçırdığı sürpriz ve değer adayları tek bakışta.</span></li>
-        <li><span class="auth-dot"></span><span><b>Kupon Kurucu &amp; Karne:</b> Banko/Hepsi kilidi, Misli, bütçeye göre dağıtım ve kişisel performans takibi.</span></li>
-      </ul>
-      <div class="auth-visual-foot">KENTER · İstatistiksel analiz ve kişisel takip platformu</div>
-    </div>
-    <div class="auth-form-panel">
-      <div class="auth-head">
-        <h2>Üye Girişi</h2>
-        <p class="soft" style="margin:0">Devam etmek için tanımlı hesabınızla giriş yapın.</p>
-      </div>
+  <div id="app"></div>
+
+  <footer>KENTER · ✓ tutan bahis (yanında TJK'nın ilan ettiği ikramiye), ✗ tutmayan. İstatistiksel yarış analizi ve kağıt üstü takip defteridir, gerçek para içermez. Resmî bahisler yalnız TJK ve yetkili bayiler üzerinden oynanır.</footer>
+</main>
+
+<dialog id="auth-dialog" closedby="any" aria-labelledby="auth-title">
+  <div class="dialog-head">
+    <h1 id="auth-title">KENTER Hesabı</h1>
+    <button type="button" id="auth-close-x" class="icon-btn" style="width:36px;height:36px" aria-label="Kapat">
+      <svg class="ico-sm" width="17" height="17" aria-hidden="true"><use href="#ico-close"/></svg>
+    </button>
+  </div>
+  <p id="auth-subtitle" class="soft" style="margin:0 0 12px">Devam etmek için tek tıkla giriş yapın.</p>
+  <div class="social-stack">
+    <button type="button" id="btn-apple-signin" class="social-btn apple">Apple ile Giriş Yap</button>
+    <button type="button" id="btn-google-signin" class="social-btn">Google ile Giriş Yap</button>
+  </div>
+  <div class="auth-divider">veya</div>
+  <details id="legacy-login-details" class="sub-details" style="margin-block-end:4px">
+    <summary><span>Mevcut üye girişi (kullanıcı adı / şifre)</span></summary>
+    <div class="sub-body">
       <form id="login-form" method="post" novalidate>
         <div class="field">
           <label for="login-email">Kullanıcı Adı</label>
@@ -939,17 +976,49 @@ footer{
             </button>
           </div>
         </div>
-        <button type="submit" id="login-submit" class="btn primary" style="width:100%;min-height:48px;font-size:.96rem">Giriş Yap</button>
-        <div id="login-error" class="form-error" role="status" aria-live="polite"></div>
+        <button type="submit" id="login-submit" class="btn primary" style="width:100%;min-height:46px;font-size:.94rem">Giriş Yap</button>
       </form>
-      <div class="auth-foot-note">Bu sayfa yalnız tanımlı üyelere açıktır.</div>
     </div>
-  </section>
+  </details>
+  <div id="login-error" class="form-error" role="status" aria-live="polite"></div>
+</dialog>
 
-  <div id="app" hidden></div>
+<dialog id="unlock-dialog" closedby="any" aria-labelledby="unlock-title">
+  <div class="dialog-head">
+    <h1 id="unlock-title">Koşu Analizi Kilidini Aç</h1>
+    <button type="button" id="unlock-close-x" class="icon-btn" style="width:36px;height:36px" aria-label="Kapat">
+      <svg class="ico-sm" width="17" height="17" aria-hidden="true"><use href="#ico-close"/></svg>
+    </button>
+  </div>
+  <div id="unlock-body"></div>
+</dialog>
 
-  <footer>KENTER · ✓ tutan bahis (yanında TJK'nın ilan ettiği ikramiye), ✗ tutmayan. Kağıt üstü simülasyon ve kişisel takip defteridir, gerçek para içermez. Resmî bahisler yalnız TJK ve yetkili bayiler üzerinden oynanır.</footer>
-</main>
+<dialog id="paywall-dialog" closedby="any" aria-labelledby="paywall-title">
+  <div class="dialog-head">
+    <h1 id="paywall-title">KENTER Pro</h1>
+    <button type="button" id="paywall-close-x" class="icon-btn" style="width:36px;height:36px" aria-label="Kapat">
+      <svg class="ico-sm" width="17" height="17" aria-hidden="true"><use href="#ico-close"/></svg>
+    </button>
+  </div>
+  <p class="soft" style="margin:0 0 8px">Tüm koşularda KENTER Model oranları, sınırsız Kupon Yap, 7 dk kala Canlı Değer bildirimleri ve reklamsız kullanım.</p>
+  <div class="plan-card best">
+    <div><b>Yıllık · %43 Tasarruf</b><div class="soft">3 gün ücretsiz deneme</div></div>
+    <b>~1.899 TL/yıl</b>
+  </div>
+  <div class="plan-card">
+    <div><b>Aylık</b><div class="soft">3 gün ücretsiz deneme</div></div>
+    <b>~279 TL/ay</b>
+  </div>
+  <div class="plan-card">
+    <div><b>Haftalık</b><div class="soft">Hafta sonu / deneme</div></div>
+    <b>~119 TL/hf</b>
+  </div>
+  <p class="hint-line" style="margin-top:12px">Abonelikler iOS (App Store) ve Android (Google Play) uygulaması üzerinden başlatılır; aynı hesapla giriş yaptığınızda Web’de otomatik aktif olur.</p>
+  <p class="hint-line">İstatistiksel yarış analizi aboneliğidir, gerçek para bahsi içermez.</p>
+  <div class="dialog-actions">
+    <button type="button" id="paywall-ok" class="btn primary">Tamam</button>
+  </div>
+</dialog>
 
 <dialog id="profile-dialog" closedby="any" aria-labelledby="profile-title">
   <div class="dialog-head">
@@ -989,6 +1058,6 @@ footer{
   </form>
 </dialog>
 
-<script type="module" src="app.js?v=20261210-3"></script>
+<script type="module" src="app.js?v=20261212-1"></script>
 </body>
 </html>

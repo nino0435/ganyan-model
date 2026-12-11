@@ -1,9 +1,12 @@
 import { deleteApp, initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
 import {
+  GoogleAuthProvider,
+  OAuthProvider,
   createUserWithEmailAndPassword,
   getAuth,
   onAuthStateChanged,
   signInWithEmailAndPassword,
+  signInWithPopup,
   signOut,
 } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
 import {
@@ -19,9 +22,11 @@ import {
   orderBy,
   query,
   serverTimestamp,
+  setDoc,
   updateDoc,
   writeBatch,
 } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+import { getFunctions, httpsCallable } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-functions.js";
 
 import {
   buildGlobalKarne,
@@ -50,6 +55,7 @@ const firebaseConfig = {
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const db = getFirestore(app);
+const functions = getFunctions(app, "europe-west1");
 
 const REFRESH_MS = 90000;
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -59,6 +65,13 @@ const signed = (n) => `${Math.round(n) > 0 ? "+" : ""}${whole.format(Math.round(
 
 let currentUser = null;
 let currentMember = null;
+let isLegacyMember = false;
+let currentEntitlement = null;
+let hasProClaim = false;
+let unlockedAnalysis = {};
+let unlockIds = new Set();
+let webUnlocksUsed = 0;
+let pendingUnlockRace = null;
 let data = null;
 let tab = "races";
 let lastFetch = 0;
@@ -68,8 +81,15 @@ let unsubCoupons = null;
 let unsubMembers = null;
 let unsubMemberDoc = null;
 let unsubLedger = null;
+let unsubEntitlement = null;
+let unsubUnlocks = null;
+let unsubQuota = null;
 let refreshTimer = null;
 let tickTimer = null;
+
+function isProUser() {
+  return Boolean(isLegacyMember || currentEntitlement?.pro === true || hasProClaim);
+}
 let savedCoupons = [];
 let userLedger = [];
 let membersList = [];
@@ -159,6 +179,9 @@ const PERIOD_KEYS = [
 ];
 
 function myWalletStatus() {
+  if (!isLegacyMember) {
+    return computeWalletStatus({ wallet_unlimited: true, limits: {} }, savedCoupons, dayResults);
+  }
   return computeWalletStatus(currentMember, savedCoupons, dayResults);
 }
 
@@ -580,16 +603,35 @@ sizeState();
 // ---------------------------------------------------------------- giriş, çıkış & profil diyaloğu
 const topbarEl = document.getElementById("topbar");
 const brandHomeEl = document.getElementById("brand-home");
-const authGate = document.getElementById("auth-gate");
+const authDialog = document.getElementById("auth-dialog");
+const authCloseX = document.getElementById("auth-close-x");
+const authSubtitle = document.getElementById("auth-subtitle");
+const appleSignInBtn = document.getElementById("btn-apple-signin");
+const googleSignInBtn = document.getElementById("btn-google-signin");
+const loginOpenBtn = document.getElementById("login-open-btn");
+const unlockDialog = document.getElementById("unlock-dialog");
+const unlockBody = document.getElementById("unlock-body");
+const unlockCloseX = document.getElementById("unlock-close-x");
+const paywallDialog = document.getElementById("paywall-dialog");
+const paywallCloseX = document.getElementById("paywall-close-x");
+const paywallOkBtn = document.getElementById("paywall-ok");
+
+function openAuthModal(subtitle = "Devam etmek için tek tıkla giriş yapın.") {
+  if (authSubtitle) authSubtitle.textContent = subtitle;
+  if (loginError) loginError.textContent = "";
+  authDialog?.showModal();
+}
+
+function openPaywallModal() {
+  paywallDialog?.showModal();
+}
 
 function goHome() {
-  if (currentUser) {
-    const needDraw = tab !== "races" || racesFilter !== "all" || racesCity !== "all";
-    tab = "races";
-    racesFilter = "all";
-    racesCity = "all";
-    if (needDraw) draw();
-  }
+  const needDraw = tab !== "races" || racesFilter !== "all" || racesCity !== "all";
+  tab = "races";
+  racesFilter = "all";
+  racesCity = "all";
+  if (needDraw) draw();
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 brandHomeEl?.addEventListener("click", (e) => {
@@ -626,7 +668,7 @@ if (!("closedBy" in HTMLDialogElement.prototype)) {
     const r = dlg.getBoundingClientRect();
     return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
   };
-  for (const dlg of [profileDialog, walletDialog]) {
+  for (const dlg of [profileDialog, walletDialog, authDialog, unlockDialog, paywallDialog].filter(Boolean)) {
     let pressedOutside = false;
     dlg.addEventListener("pointerdown", (e) => { pressedOutside = outside(e, dlg); });
     dlg.addEventListener("pointerup", (e) => {
@@ -635,6 +677,32 @@ if (!("closedBy" in HTMLDialogElement.prototype)) {
   }
 }
 walletCloseX.addEventListener("click", () => walletDialog.close("close"));
+authCloseX?.addEventListener("click", () => authDialog?.close("close"));
+unlockCloseX?.addEventListener("click", () => unlockDialog?.close("close"));
+paywallCloseX?.addEventListener("click", () => paywallDialog?.close("close"));
+paywallOkBtn?.addEventListener("click", () => paywallDialog?.close("close"));
+loginOpenBtn?.addEventListener("click", () => openAuthModal("Hesabınıza tek tıkla giriş yapın."));
+
+async function signInWithProvider(providerName) {
+  if (loginError) loginError.textContent = "";
+  try {
+    const provider = providerName === "apple"
+      ? new OAuthProvider("apple.com")
+      : new GoogleAuthProvider();
+    if (providerName === "apple") provider.addScope("email");
+    await signInWithPopup(auth, provider);
+  } catch (err) {
+    const code = err?.code || "";
+    if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") return;
+    if (code === "auth/operation-not-allowed") {
+      loginError.textContent = `${providerName === "apple" ? "Apple" : "Google"} ile giriş henüz Firebase Console’da etkinleştirilmedi.`;
+    } else {
+      loginError.textContent = "Giriş yapılamadı. Tekrar deneyin.";
+    }
+  }
+}
+appleSignInBtn?.addEventListener("click", () => signInWithProvider("apple"));
+googleSignInBtn?.addEventListener("click", () => signInWithProvider("google"));
 
 togglePassBtn.addEventListener("click", () => {
   const show = passInput.type === "password";
@@ -691,20 +759,39 @@ loginForm.addEventListener("submit", async (e) => {
 
 function renderProfileContent() {
   if (!currentUser || !currentMember) return;
-  const name = currentMember.name || currentUser.email.split("@")[0];
+  const name = currentMember.name || currentUser.displayName || currentUser.email?.split("@")[0] || "Üye";
   const ini = initialsOf(name, currentUser.email);
-  const roleLabel = currentMember.role === "admin" ? "Yönetici" : "Üye";
+  const roleLabel = currentMember.role === "admin" ? "Yönetici" : isLegacyMember ? "Kurucu Üye" : isProUser() ? "KENTER Pro" : "Ücretsiz Üye";
   const pk = buildPersonalKarne(savedCoupons, dayResults);
   const karneSummary = pk.total.n
     ? `${pk.total.hit}/${pk.total.n} tuttu · ${signed(pk.total.net)}`
     : savedCoupons.length
       ? `${savedCoupons.length} kupon (sonuç bekliyor)`
       : "Henüz kupon yok";
-  const w = myWalletStatus();
-  const walletLabel = w.unlimited ? "Sınırsız" : `${money.format(w.balance)} TL`;
-  const activeLimParts = PERIOD_KEYS
-    .filter(([k]) => w.limits[k] != null)
-    .map(([k, lbl]) => `${lbl} ${whole.format(w.spent[k])}/${whole.format(w.limits[k])} TL`);
+
+  const rows = [
+    el("div", "profile-row", el("span", "k", "Hesap"), el("span", "v", displayUsername(currentMember.email || currentUser.email || name))),
+    el("div", "profile-row", el("span", "k", "Katman"), el("span", "v", isProUser() ? "KENTER Pro" : "Ücretsiz")),
+    el("div", "profile-row", el("span", "k", "Kayıtlı kuponlarım"), el("span", "v", karneSummary)),
+  ];
+  if (isLegacyMember) {
+    const w = myWalletStatus();
+    const walletLabel = w.unlimited ? "Sınırsız" : `${money.format(w.balance)} TL`;
+    const activeLimParts = PERIOD_KEYS
+      .filter(([k]) => w.limits[k] != null)
+      .map(([k, lbl]) => `${lbl} ${whole.format(w.spent[k])}/${whole.format(w.limits[k])} TL`);
+    rows.splice(2, 0,
+      el("div", "profile-row", el("span", "k", "Sanal Kasa"), el("span", "v", walletLabel)),
+      el("div", "profile-row", el("span", "k", "Harcama limitleri"), el("span", "v", activeLimParts.length ? activeLimParts.join(" · ") : "Limitsiz"))
+    );
+  } else {
+    rows.push(
+      el("div", "profile-row", el("span", "k", "Günlük web önizleme"), el("span", "v", `${Math.max(0, 1 - webUnlocksUsed)} / 1 kalan`))
+    );
+  }
+  if (currentMember.createdAt) {
+    rows.push(el("div", "profile-row", el("span", "k", "Üyelik tarihi"), el("span", "v", formatTrTimestamp(currentMember.createdAt))));
+  }
 
   profileBody.replaceChildren(
     el("div", "profile-hero",
@@ -712,19 +799,12 @@ function renderProfileContent() {
       el("div", "",
         el("div", "name", name),
         el("div", "row",
-          el("span", currentMember.role === "admin" ? "badge accent" : "badge", roleLabel),
+          el("span", isProUser() ? "badge accent" : "badge", roleLabel),
           el("span", "res win", "Aktif")
         )
       )
     ),
-    el("div", "profile-list",
-      el("div", "profile-row", el("span", "k", "Kullanıcı adı"), el("span", "v", displayUsername(currentMember.email || currentUser.email))),
-      el("div", "profile-row", el("span", "k", "Sanal Kasa"), el("span", "v", walletLabel)),
-      el("div", "profile-row", el("span", "k", "Harcama limitleri"), el("span", "v", activeLimParts.length ? activeLimParts.join(" · ") : "Limitsiz")),
-      el("div", "profile-row", el("span", "k", "Yetki"), el("span", "v", roleLabel)),
-      el("div", "profile-row", el("span", "k", "Kayıtlı kuponlarım"), el("span", "v", karneSummary)),
-      el("div", "profile-row", el("span", "k", "Üyelik tarihi"), el("span", "v", formatTrTimestamp(currentMember.createdAt)))
-    )
+    el("div", "profile-list", ...rows)
   );
 }
 
@@ -734,39 +814,52 @@ function openProfileModal() {
   profileDialog.showModal();
 }
 
-walletPillBtn?.addEventListener("click", () => {
-  if (!currentUser) return;
-  tab = "karne";
-  karneView = "my";
-  draw();
-  window.scrollTo({ top: 0, behavior: "smooth" });
-});
-adminHeaderBtn?.addEventListener("click", () => {
-  if (!currentUser || currentMember?.role !== "admin") return;
-  tab = tab === "admin" ? "races" : "admin";
-  draw();
-  window.scrollTo({ top: 0, behavior: "smooth" });
-});
-
 function updateHeaderControls() {
+  if (loginOpenBtn) loginOpenBtn.hidden = Boolean(currentUser);
   if (!currentUser || !currentMember) {
     if (walletPillBtn) walletPillBtn.hidden = true;
     if (adminHeaderBtn) adminHeaderBtn.hidden = true;
     return;
   }
   if (walletPillBtn) {
-    const w = myWalletStatus();
-    const balTxt = w.unlimited ? "Sınırsız" : `${whole.format(w.balance)} TL`;
-    walletPillBtn.replaceChildren(svgIcon("ico-wallet", "ico-sm"), el("span", "", balTxt));
-    walletPillBtn.classList.toggle("low", !w.unlimited && w.balance <= 0);
+    if (isLegacyMember) {
+      const w = myWalletStatus();
+      const balTxt = w.unlimited ? "Sınırsız" : `${whole.format(w.balance)} TL`;
+      walletPillBtn.replaceChildren(svgIcon("ico-wallet", "ico-sm"), el("span", "", balTxt));
+      walletPillBtn.classList.toggle("low", !w.unlimited && w.balance <= 0);
+    } else {
+      walletPillBtn.replaceChildren(el("span", "", isProUser() ? "KENTER Pro" : "Pro’ya Geç"));
+      walletPillBtn.classList.remove("low");
+    }
     walletPillBtn.hidden = false;
   }
   if (adminHeaderBtn) {
-    const isAdmin = currentMember.role === "admin";
+    const isAdmin = isLegacyMember && currentMember.role === "admin";
     adminHeaderBtn.hidden = !isAdmin;
     adminHeaderBtn.setAttribute("aria-pressed", String(tab === "admin"));
   }
 }
+
+walletPillBtn?.addEventListener("click", () => {
+  if (!currentUser) {
+    openAuthModal("Hesabınıza giriş yapın.");
+    return;
+  }
+  if (!isLegacyMember && !isProUser()) {
+    openPaywallModal();
+    return;
+  }
+  tab = "karne";
+  karneView = "my";
+  draw();
+  window.scrollTo({ top: 0, behavior: "smooth" });
+});
+adminHeaderBtn?.addEventListener("click", () => {
+  if (!currentUser || !isLegacyMember || currentMember?.role !== "admin") return;
+  tab = tab === "admin" ? "races" : "admin";
+  draw();
+  window.scrollTo({ top: 0, behavior: "smooth" });
+});
 
 profileBtn.addEventListener("click", openProfileModal);
 profileCloseX.addEventListener("click", () => profileDialog.close("close"));
@@ -823,29 +916,155 @@ async function ensureDayResults(dates) {
 }
 
 async function loadFeed() {
-  if (!currentUser) return;
   lastFetch = Date.now();
+  const feedDocId = isProUser() ? "latest" : "free_latest";
   try {
-    const snap = await getDoc(doc(db, "feeds", "latest"));
+    let snap = await getDoc(doc(db, "feeds", feedDocId));
+    if ((!snap.exists() || !snap.data().payload_json) && feedDocId === "free_latest") {
+      failed = false;
+      statusEl.textContent = "Günün bülteni henüz yayınlanmadı.";
+      draw();
+      return;
+    }
     if (!snap.exists() || !snap.data().payload_json) {
       failed = false;
-      statusEl.textContent = `${currentMember?.name || currentUser.email} · Günlük veri henüz yüklenmedi.`;
+      statusEl.textContent = "Günlük veri henüz yüklenmedi.";
       return;
     }
     const fresh = JSON.parse(snap.data().payload_json);
     const prevDate = data?.date;
-    if (!data || fresh.generated_at >= data.generated_at) {
+    if (!data || fresh.generated_at >= data.generated_at || data.date !== fresh.date) {
       data = fresh;
     }
     failed = false;
-    if (data?.date) ensureDayResults([data.date]);
+    if (currentUser && data?.date) ensureDayResults([data.date]);
     if (prevDate !== data?.date || !builder.poolId) initBuilderDefaults();
-    tick(prevDate !== data?.date);
+    tick(true);
   } catch {
     failed = true;
-    if (!data) statusEl.textContent = "Veri okunamadı; tekrar denenecek.";
-    else updateStatusLine();
+    if (!data) {
+      statusEl.textContent = "Veri okunamadı; tekrar denenecek.";
+      draw();
+    } else {
+      updateStatusLine();
+    }
   }
+}
+
+async function fetchRaceAnalysis(raceId) {
+  if (!currentUser || !raceId || unlockedAnalysis[raceId]) return;
+  try {
+    const snap = await getDoc(doc(db, "race_analysis", raceId));
+    if (snap.exists() && snap.data().payload_json) {
+      unlockedAnalysis[raceId] = JSON.parse(snap.data().payload_json);
+      draw();
+    }
+  } catch {}
+}
+
+function subscribePublicUserAccess(uid) {
+  if (unsubEntitlement) unsubEntitlement();
+  if (unsubUnlocks) unsubUnlocks();
+  if (unsubQuota) unsubQuota();
+
+  unsubEntitlement = onSnapshot(
+    doc(db, "entitlements", uid),
+    (snap) => {
+      const prevPro = isProUser();
+      currentEntitlement = snap.exists() ? snap.data() : null;
+      updateHeaderControls();
+      if (prevPro !== isProUser()) loadFeed();
+      else draw();
+    },
+    () => {}
+  );
+
+  unsubUnlocks = onSnapshot(
+    query(collection(db, "users", uid, "unlocks"), orderBy("created_at", "desc"), limit(30)),
+    (snap) => {
+      unlockIds = new Set(snap.docs.map((d) => d.id));
+      for (const rid of unlockIds) fetchRaceAnalysis(rid);
+      draw();
+    },
+    () => {}
+  );
+
+  unsubQuota = onSnapshot(
+    doc(db, "users", uid, "daily_quota", today()),
+    (snap) => {
+      webUnlocksUsed = Number(snap.data()?.web_unlocks || 0);
+      if (unlockDialog?.open && pendingUnlockRace) renderUnlockDialogBody(pendingUnlockRace);
+    },
+    () => {}
+  );
+}
+
+function renderUnlockDialogBody(race) {
+  if (!unlockBody || !race) return;
+  const rem = Math.max(0, 1 - webUnlocksUsed);
+  const raceLabel = `${race.city} ${race.no}. koşu (${race.post || "--:--"})`;
+
+  if (!currentUser) {
+    unlockBody.replaceChildren(
+      el("p", "soft", `${raceLabel} analizini görmek için tek tıkla giriş yapın ve günlük 1 ücretsiz önizleme hakkınızı kullanın.`),
+      el("div", "stack",
+        btn("Apple / Google ile Giriş Yap", "btn primary", () => {
+          unlockDialog.close("auth");
+          openAuthModal("Ücretsiz önizleme için giriş yapın.");
+        }),
+        btn("KENTER Pro’yu İncele", "btn", () => {
+          unlockDialog.close("paywall");
+          openPaywallModal();
+        })
+      )
+    );
+    return;
+  }
+
+  if (rem > 0) {
+    const claimBtn = btn("Günlük 1 Ücretsiz Önizlemeyi Kullan", "btn primary", async () => {
+      claimBtn.disabled = true;
+      claimBtn.textContent = "Açılıyor…";
+      try {
+        const fn = httpsCallable(functions, "claimWebPreview");
+        await fn({ raceId: race.id, date: data?.date || today() });
+        await fetchRaceAnalysis(race.id);
+        unlockDialog.close("unlocked");
+        showToast(`${race.city} ${race.no}. koşu analizi açıldı ✓`);
+      } catch (err) {
+        showToast(err?.message || "Önizleme açılamadı.");
+      } finally {
+        claimBtn.disabled = false;
+      }
+    });
+    unlockBody.replaceChildren(
+      el("p", "soft", `${raceLabel} için Web’deki günlük ${rem}/1 ücretsiz önizleme hakkınızı kullanabilirsiniz.`),
+      el("div", "stack",
+        claimBtn,
+        btn("KENTER Pro — Tüm Koşuları Aç", "btn", () => {
+          unlockDialog.close("paywall");
+          openPaywallModal();
+        })
+      )
+    );
+    return;
+  }
+
+  unlockBody.replaceChildren(
+    el("p", "soft", `Bugünkü Web önizleme hakkınız (1/1) doldu. Mobil uygulamada (iOS/Android) günde 3 koşuyu ödüllü video reklamla ücretsiz açabilir veya KENTER Pro ile tüm koşuları sınırsız görebilirsiniz.`),
+    el("div", "stack",
+      btn("KENTER Pro’yu İncele", "btn primary", () => {
+        unlockDialog.close("paywall");
+        openPaywallModal();
+      })
+    )
+  );
+}
+
+function openUnlockModal(race) {
+  pendingUnlockRace = race;
+  renderUnlockDialogBody(race);
+  unlockDialog?.showModal();
 }
 
 function subscribeUserCoupons(uid) {
@@ -945,11 +1164,19 @@ function stopSession() {
   if (unsubLedger) { unsubLedger(); unsubLedger = null; }
   if (unsubMemberDoc) { unsubMemberDoc(); unsubMemberDoc = null; }
   if (unsubMembers) { unsubMembers(); unsubMembers = null; }
+  if (unsubEntitlement) { unsubEntitlement(); unsubEntitlement = null; }
+  if (unsubUnlocks) { unsubUnlocks(); unsubUnlocks = null; }
+  if (unsubQuota) { unsubQuota(); unsubQuota = null; }
   clearInterval(refreshTimer); refreshTimer = null;
   clearInterval(tickTimer); tickTimer = null;
   currentUser = null;
   currentMember = null;
-  data = null;
+  isLegacyMember = false;
+  currentEntitlement = null;
+  hasProClaim = false;
+  unlockedAnalysis = {};
+  unlockIds = new Set();
+  webUnlocksUsed = 0;
   savedCoupons = [];
   userLedger = [];
   membersList = [];
@@ -967,48 +1194,73 @@ function stopSession() {
 onAuthStateChanged(auth, async (user) => {
   if (!user) {
     stopSession();
-    appEl.hidden = true;
-    navSlot.hidden = true;
-    navSlot.replaceChildren();
+    appEl.hidden = false;
     profileBtn.hidden = true;
-    statusEl.hidden = true;
-    authGate.hidden = false;
+    updateHeaderControls();
+    await loadFeed();
+    refreshTimer = setInterval(loadFeed, REFRESH_MS);
+    tickTimer = setInterval(() => tick(false), 1000);
     return;
   }
-  statusEl.textContent = "Üyelik doğrulanıyor…";
+
   try {
-    const mSnap = await getDoc(doc(db, "members", user.uid));
-    if (!mSnap.exists() || mSnap.data().active !== true) {
-      await signOut(auth);
-      loginError.textContent = "Bu hesap için erişim yetkisi tanımlı değil.";
-      return;
+    const [mSnap, tokenRes] = await Promise.all([
+      getDoc(doc(db, "members", user.uid)).catch(() => null),
+      user.getIdTokenResult().catch(() => null),
+    ]);
+    hasProClaim = tokenRes?.claims?.pro === true;
+
+    if (mSnap && mSnap.exists()) {
+      if (mSnap.data().active !== true) {
+        await signOut(auth);
+        loginError.textContent = "Bu hesap devre dışı bırakılmış.";
+        openAuthModal();
+        return;
+      }
+      isLegacyMember = true;
+      currentMember = mSnap.data();
+      subscribeMemberDoc(user.uid);
+      subscribeUserLedger(user.uid);
+      if (currentMember.role === "admin") subscribeMembers();
+    } else {
+      isLegacyMember = false;
+      const fallbackName = user.displayName || (user.email ? user.email.split("@")[0] : "Üye");
+      currentMember = { name: fallbackName, email: user.email || "", role: "member" };
+      const profRef = doc(db, "user_profiles", user.uid);
+      const profSnap = await getDoc(profRef).catch(() => null);
+      const profPayload = {
+        uid: user.uid,
+        display_name: fallbackName.slice(0, 80),
+        email: String(user.email || "").slice(0, 120),
+        updated_at: serverTimestamp(),
+      };
+      if (!profSnap?.exists()) profPayload.created_at = serverTimestamp();
+      setDoc(profRef, profPayload, { merge: true }).catch(() => {});
+      subscribePublicUserAccess(user.uid);
     }
+
     currentUser = user;
-    currentMember = mSnap.data();
-    const displayName = currentMember.name || user.email;
-    profileBtn.textContent = initialsOf(currentMember.name, user.email);
+    const displayName = currentMember.name || user.displayName || user.email || "Üye";
+    profileBtn.textContent = initialsOf(displayName, user.email);
     profileBtn.title = `Profil · ${displayName}`;
     profileBtn.setAttribute("aria-label", `Profil bilgileri (${displayName})`);
 
-    authGate.hidden = true;
+    if (authDialog?.open) authDialog.close("signedin");
     appEl.hidden = false;
     profileBtn.hidden = false;
     updateHeaderControls();
-    subscribeMemberDoc(user.uid);
     subscribeUserCoupons(user.uid);
-    subscribeUserLedger(user.uid);
-    if (currentMember.role === "admin") subscribeMembers();
     await loadFeed();
     refreshTimer = setInterval(loadFeed, REFRESH_MS);
     tickTimer = setInterval(() => tick(false), 1000);
   } catch {
     await signOut(auth);
-    loginError.textContent = "Üyelik doğrulanamadı. Tekrar deneyin.";
+    loginError.textContent = "Oturum doğrulanamadı. Tekrar deneyin.";
   }
 });
 
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden && currentUser && Date.now() - lastFetch > 30000) loadFeed();
+  if (!document.hidden && Date.now() - lastFetch > 30000) loadFeed();
 });
 
 // ---------------------------------------------------------------- koşu kartları
@@ -1183,43 +1435,82 @@ function renderRaceBulten(r) {
   return el("div", "bulten-wrap", head, el("div", "runner-list", ...rows));
 }
 
+function effectiveRace(r) {
+  const extra = r?.id ? unlockedAnalysis[r.id] : null;
+  return extra ? { ...r, ...extra, is_unlocked: true } : r;
+}
+
+function isRaceUnlocked(r) {
+  return isProUser() || Boolean(r?.is_sample || r?.is_unlocked || (r?.id && unlockedAnalysis[r.id]));
+}
+
+function renderLockedAnalysisCard(r) {
+  return el("div", "locked-wrap",
+    el("div", "locked-blur",
+      el("div", "analysis-box two",
+        el("div", "analysis-item",
+          el("div", "analysis-k", "KENTER Model Favorisi"),
+          el("div", "analysis-v", el("span", "", "#4 XXXXX (%33)"))
+        ),
+        el("div", "analysis-item val",
+          el("div", "analysis-k", "Değer Adayı"),
+          el("div", "analysis-v", el("span", "", "#7 XXXXX (×1.8)"))
+        )
+      )
+    ),
+    el("div", "lock-overlay",
+      el("b", "", "KENTER Analizi Kilitli"),
+      el("span", "soft", "Bülten, AGF ve ganyan açık · Model olasılığı için kilidi açın"),
+      btn("Kilidi Aç", "btn sm primary", () => openUnlockModal(r))
+    )
+  );
+}
+
 function raceBody(r) {
+  const eff = effectiveRace(r);
+  const unlocked = isRaceUnlocked(eff);
   const parts = [];
-  if (r.info) parts.push(el("div", "soft", r.info));
-  if ((r.result || []).length) {
-    parts.push(el("div", "name", `Resmî Sonuç: ${r.result.join(" - ")}`));
-  } else if (!r.live.length && startMs(r.post) > Date.now()) {
+  if (eff.info) parts.push(el("div", "soft", eff.info));
+  if ((eff.result || []).length) {
+    parts.push(el("div", "name", `Resmî Sonuç: ${eff.result.join(" - ")}`));
+  } else if (!(eff.live || []).length && startMs(eff.post) > Date.now()) {
     parts.push(el("div", "soft", "Canlı oran ve 7 dk kala teyidi koşu öncesi güncellenir."));
   }
 
-  const analysis = renderRaceAnalysisBox(r);
-  if (analysis) parts.push(analysis);
-
-  const bulten = renderRaceBulten(r);
-  if (bulten) parts.push(bulten);
-
-  const betParts = [
-    ...bets(r.star ? "DEĞER · CANLI TAVSİYE" : "CANLI TAVSİYE", r.live, "live", r),
-    ...bets("SABAH KUPONU", r.morning, "", r),
-  ];
-  if (betParts.length) {
-    const betCount = grouped([...(r.live || []), ...(r.morning || [])].filter((b) => b.persona !== "Rastgele Rıza")).length;
-    parts.push(
-      el("details", "sub-details section-wrap",
-        el("summary", "", el("span", "", `Sanal Stratejiler ne oynadı? (${betCount})`), el("span", "soft", "Detay")),
-        el("div", "sub-body", ...betParts)
-      )
-    );
-  } else if (!bulten) {
-    parts.push(el("div", "soft", "Bu koşu için henüz bülten verisi yok."));
+  if (unlocked) {
+    const analysis = renderRaceAnalysisBox(eff);
+    if (analysis) parts.push(analysis);
+  } else {
+    parts.push(renderLockedAnalysisCard(eff));
   }
 
-  const closed = data?.date ? isCouponClosed(data.date, r.post) : false;
+  const bulten = renderRaceBulten(eff);
+  if (bulten) parts.push(bulten);
+
+  if (unlocked) {
+    const betParts = [
+      ...bets(eff.star ? "DEĞER · CANLI TAVSİYE" : "CANLI TAVSİYE", eff.live, "live", eff),
+      ...bets("SABAH KUPONU", eff.morning, "", eff),
+    ];
+    if (betParts.length) {
+      const betCount = grouped([...(eff.live || []), ...(eff.morning || [])].filter((b) => b.persona !== "Rastgele Rıza")).length;
+      parts.push(
+        el("details", "sub-details section-wrap",
+          el("summary", "", el("span", "", `Sanal Stratejiler ne oynadı? (${betCount})`), el("span", "soft", "Detay")),
+          el("div", "sub-body", ...betParts)
+        )
+      );
+    }
+  }
+
+  const closed = data?.date ? isCouponClosed(data.date, eff.post) : false;
   parts.push(
     el("div", "race-foot",
       closed
         ? el("span", "soft", "Gişe kapalı")
-        : btn("Bu Koşuya Oyna →", "btn sm primary", () => transferRaceBetToBuilder(r))
+        : isProUser()
+          ? btn("Bu Koşuya Oyna →", "btn sm primary", () => transferRaceBetToBuilder(eff))
+          : btn("Kupon Yap (KENTER Pro)", "btn sm", openPaywallModal)
     )
   );
   return parts;
@@ -1233,34 +1524,53 @@ function raceChip(r) {
 }
 
 function raceCard(r, oppMap = null) {
-  const opp = oppMap ? oppMap.get(r.id) : null;
-  const tagEl = r.star || opp?.confirmed
-    ? el("span", "tag-star", "DEĞER")
-    : opp
-      ? el("span", "tag-star early", "SABAH DEĞER")
-      : null;
+  const eff = effectiveRace(r);
+  const opp = oppMap ? oppMap.get(eff.id) : null;
+  const unlocked = isRaceUnlocked(eff);
+  const tagEl = eff.is_sample
+    ? el("span", "badge accent", "Örnek Açık")
+    : eff.is_unlocked
+      ? el("span", "badge accent", "Açıldı")
+      : eff.star || opp?.confirmed
+        ? el("span", "tag-star", "DEĞER")
+        : opp
+          ? el("span", "tag-star early", "SABAH DEĞER")
+          : !unlocked && eff.value_count > 0
+            ? el("span", "tag-star early", `${eff.value_count} DEĞER`)
+            : null;
   const titleEl = el(
     "span",
     "race-title",
-    r.live.length ? el("span", "dot-live") : null,
-    el("span", "", `${r.post || "--:--"} · ${raceName(r)}`),
+    (eff.live || []).length ? el("span", "dot-live") : null,
+    el("span", "", `${eff.post || "--:--"} · ${raceName(eff)}`),
     tagEl
   );
-  const d = el("details", "card", el("summary", "", titleEl, raceChip(r)), el("div", "body", ...raceBody(r)));
-  d.dataset.start = r.post || "";
-  d.open = openRaces.has(r.id);
-  d.addEventListener("toggle", () => (d.open ? openRaces.add(r.id) : openRaces.delete(r.id)));
+  const d = el("details", "card", el("summary", "", titleEl, raceChip(eff)), el("div", "body", ...raceBody(eff)));
+  d.dataset.start = eff.post || "";
+  d.open = openRaces.has(eff.id);
+  d.addEventListener("toggle", () => (d.open ? openRaces.add(eff.id) : openRaces.delete(eff.id)));
   return d;
 }
 
 function renderValueShowcase(opps) {
+  const totalSummary = data?.value_summary?.total_count || 0;
+  const badgeCount = isProUser() ? opps.length : Math.max(opps.length, totalSummary);
   const head = el("div", "opp-head",
     el("div", "row",
       el("b", "", "Günün Değer Fırsatları"),
-      el("span", "tag-star", `${opps.length} koşu`)
+      el("span", "tag-star", `${badgeCount} aday`)
     ),
     el("span", "soft", "Model ≥ %8 ve AGF’nin ≥ 1,5 katı · Plase en dengeli seçenek")
   );
+  if (!isProUser() && totalSummary > opps.length) {
+    return el("section", "card opp-strip",
+      head,
+      el("div", "row",
+        el("span", "soft", `Bugün toplam ${totalSummary} değer fırsatı tespit edildi. Tekil koşuların kilidini açabilir veya KENTER Pro ile hepsini görebilirsiniz.`),
+        btn("KENTER Pro’yu İncele", "btn sm primary", openPaywallModal)
+      )
+    );
+  }
   if (!opps.length) {
     return el("section", "card opp-strip",
       head,
@@ -2468,9 +2778,22 @@ function renderMyCouponsTab() {
   const tEl = renderToast();
   if (tEl) parts.push(tEl);
 
-  const wallet = myWalletStatus();
-  const wBar = renderWalletBar(wallet);
-  if (wBar) parts.push(wBar);
+  if (!currentUser) {
+    parts.push(
+      el("div", "card coupon",
+        el("h2", "", "Kişisel Karnem & Kuponlarım"),
+        el("p", "soft", "Kayıtlı kağıt üstü kuponlarınızı ve tutma istatistiklerinizi görmek için Apple veya Google ile tek tıkla giriş yapın."),
+        btn("Giriş Yap", "btn primary", () => openAuthModal("Kişisel karnenizi görmek için giriş yapın."))
+      )
+    );
+    return parts;
+  }
+
+  if (isLegacyMember) {
+    const wallet = myWalletStatus();
+    const wBar = renderWalletBar(wallet);
+    if (wBar) parts.push(wBar);
+  }
 
   if (!savedCoupons.length) {
     parts.push(
@@ -2602,8 +2925,10 @@ function renderMyCouponsTab() {
   });
 
   parts.push(el("div", "section-wrap grid-2", ...couponCards));
-  const led = renderLedgerDetails(userLedger);
-  if (led) parts.push(led);
+  if (isLegacyMember) {
+    const led = renderLedgerDetails(userLedger);
+    if (led) parts.push(led);
+  }
   return parts;
 }
 
@@ -3543,23 +3868,30 @@ function renderAdminTab() {
 // ---------------------------------------------------------------- ana çizim & zamanlayıcı
 const nextRace = () => (data?.races || []).find((r) => startMs(r.post) > Date.now());
 
+function renderProGateCard(title, desc) {
+  return el("div", "card coupon",
+    el("h2", "", title),
+    el("p", "soft", desc),
+    el("div", "row",
+      btn("KENTER Pro’yu İncele", "btn primary", openPaywallModal),
+      !currentUser ? btn("Giriş Yap", "btn", () => openAuthModal("Mevcut hesabınızla giriş yapın.")) : null
+    )
+  );
+}
+
 function updateStatusLine() {
-  if (!currentUser) {
-    statusEl.hidden = true;
+  if (!data) {
+    statusEl.hidden = false;
+    statusEl.textContent = "Günün bülteni yükleniyor…";
     return;
   }
   statusEl.hidden = false;
-  if (!data) {
-    statusEl.textContent = "Günün verisi yükleniyor…";
-    return;
-  }
   statusEl.textContent =
     `${trDate(data.date)} · Güncelleme ${(data.generated_at || "").slice(11, 16)}` +
     (failed ? " · Bağlantı sorunu, tekrar denenecek" : "");
 }
 
 function draw() {
-  if (!currentUser) return;
   appEl.replaceChildren();
   updateHeaderControls();
   if (!data) {
@@ -3616,7 +3948,7 @@ function draw() {
 
   const content = el("div", "section-wrap");
   if (tab === "races") {
-    const allRaces = data.races || [];
+    const allRaces = (data.races || []).map(effectiveRace);
     const opps = collectValueOpportunities(allRaces);
     const oppMap = new Map(opps.map((o) => [o.race.id, o]));
     content.append(renderValueShowcase(opps));
@@ -3666,44 +3998,58 @@ function draw() {
           )
     );
   } else if (tab === "ready") {
-    const altiliList = data.altili || [];
-    const multiList = data.multi || [];
-    const activeList = readyKind === "altili" ? altiliList : multiList;
-    const cities = [...new Set(activeList.map((c) => c.city).filter(Boolean))];
-    if (readyCity !== "all" && !cities.includes(readyCity)) readyCity = "all";
+    if (!isProUser()) {
+      content.append(renderProGateCard(
+        "Hazır Altılı & Çoklu Kuponlar",
+        "KENTER Modeli ile bütçeye göre oluşturulan otomatik Altılı ve Çoklu kupon önerileri KENTER Pro abonelerine açıktır."
+      ));
+    } else {
+      const altiliList = data.altili || [];
+      const multiList = data.multi || [];
+      const activeList = readyKind === "altili" ? altiliList : multiList;
+      const cities = [...new Set(activeList.map((c) => c.city).filter(Boolean))];
+      if (readyCity !== "all" && !cities.includes(readyCity)) readyCity = "all";
 
-    content.append(
-      el("div", "karne-toolbar",
-        el("div", "seg-switch",
-          btn(`Altılı (${altiliList.length})`, "", () => { readyKind = "altili"; readyCity = "all"; draw(); }, { "aria-pressed": readyKind === "altili" }),
-          btn(`Çoklu (${multiList.length})`, "", () => { readyKind = "multi"; readyCity = "all"; draw(); }, { "aria-pressed": readyKind === "multi" })
-        ),
-        cities.length > 1
-          ? el("div", "pill-row",
-              btn("Tümü", "pill", () => { readyCity = "all"; draw(); }, { "aria-pressed": readyCity === "all" }),
-              ...cities.map((c) => btn(c, "pill", () => { readyCity = c; draw(); }, { "aria-pressed": readyCity === c }))
-            )
-          : null
-      )
-    );
+      content.append(
+        el("div", "karne-toolbar",
+          el("div", "seg-switch",
+            btn(`Altılı (${altiliList.length})`, "", () => { readyKind = "altili"; readyCity = "all"; draw(); }, { "aria-pressed": readyKind === "altili" }),
+            btn(`Çoklu (${multiList.length})`, "", () => { readyKind = "multi"; readyCity = "all"; draw(); }, { "aria-pressed": readyKind === "multi" })
+          ),
+          cities.length > 1
+            ? el("div", "pill-row",
+                btn("Tümü", "pill", () => { readyCity = "all"; draw(); }, { "aria-pressed": readyCity === "all" }),
+                ...cities.map((c) => btn(c, "pill", () => { readyCity = c; draw(); }, { "aria-pressed": readyCity === c }))
+              )
+            : null
+        )
+      );
 
-    const shown = readyCity === "all" ? activeList : activeList.filter((c) => c.city === readyCity);
-    const cards = shown.map((c) =>
-      readyKind === "altili"
-        ? couponCard(c, `Altılı (${c.cost} TL)`, true)
-        : couponCard(c, `${c.name} (${c.combos} komb.)`, false)
-    );
-    (data.late || [])
-      .filter((c) => startMs(c.post) > Date.now() && (readyCity === "all" || c.city === readyCity))
-      .forEach((c) => cards.push(el("div", "card coupon soft", `${c.city} kuponları ilk koşudan yaklaşık 1 saat önce gelecek (${c.at} civarı).`)));
-    content.append(
-      cards.length
-        ? el("div", "grid-2", ...cards)
-        : el("div", "card coupon soft", readyKind === "altili" ? "Henüz altılı kuponu yok." : "Henüz çoklu kupon yok.")
-    );
+      const shown = readyCity === "all" ? activeList : activeList.filter((c) => c.city === readyCity);
+      const cards = shown.map((c) =>
+        readyKind === "altili"
+          ? couponCard(c, `Altılı (${c.cost} TL)`, true)
+          : couponCard(c, `${c.name} (${c.combos} komb.)`, false)
+      );
+      (data.late || [])
+        .filter((c) => startMs(c.post) > Date.now() && (readyCity === "all" || c.city === readyCity))
+        .forEach((c) => cards.push(el("div", "card coupon soft", `${c.city} kuponları ilk koşudan yaklaşık 1 saat önce gelecek (${c.at} civarı).`)));
+      content.append(
+        cards.length
+          ? el("div", "grid-2", ...cards)
+          : el("div", "card coupon soft", readyKind === "altili" ? "Henüz altılı kuponu yok." : "Henüz çoklu kupon yok.")
+      );
+    }
   } else if (tab === "builder") {
-    content.append(...renderBuilderTab());
-  } else if (tab === "admin" && currentMember?.role === "admin") {
+    if (!isProUser()) {
+      content.append(renderProGateCard(
+        "Kupon Yap · Akıllı Bütçe Dağıtıcı",
+        "Banko/Hepsi kilidi, Misli, otomatik bütçe optimizasyonu ve tekil bahis kurucusu KENTER Pro abonelerine açıktır."
+      ));
+    } else {
+      content.append(...renderBuilderTab());
+    }
+  } else if (tab === "admin" && isLegacyMember && currentMember?.role === "admin") {
     content.append(...renderAdminTab());
   } else {
     content.append(...autoScorecard());
@@ -3726,7 +4072,7 @@ function updateTimers() {
 }
 
 function tick(forceDraw = false) {
-  if (!data || !currentUser) return;
+  if (!data) return;
   const next = data.date === today() ? nextRace() : null;
   const key = `${data.generated_at}|${today()}|${next ? next.id : ""}`;
   if (forceDraw || (key !== drawnKey && tab !== "builder" && tab !== "admin")) {

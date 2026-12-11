@@ -1,5 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   allocateCoupon,
   buildGlobalKarne,
@@ -428,5 +431,34 @@ test("buildGlobalKarne & sortGlobalKarneRows: dönem filtresi, min kupon, kazana
   assert.deepEqual(desc.map((r) => r.uid), ["u1", "u2", "u3", "u4"]);
   const byHit = sortGlobalKarneRows(gAll.visibleRows, "hit_desc");
   assert.deepEqual(byHit.map((r) => r.uid), ["u1", "u2", "u3", "u4"]);
+});
+
+test("shared/coupon_math_vectors.json matches JS coupon_math results", () => {
+  const __dirname = path.dirname(fileURLToPath(import.meta.url));
+  const vec = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "shared", "coupon_math_vectors.json"), "utf8"));
+  for (const c of vec.allocate_cases) {
+    const out = allocateCoupon(c.legs, {
+      budgetTl: c.budgetTl,
+      unitTl: c.unitTl,
+      strategy: c.strategy,
+      lockedLegs: c.lockedLegs,
+    });
+    assert.ok(out.cost > 0 && out.cost <= c.budgetTl, c.name);
+    assert.equal(out.selected.length, c.legs.length, c.name);
+  }
+  for (const vc of vec.value_cases) {
+    for (const r of vc.runners) {
+      const info = runnerValueInfo(r, vc.runners);
+      const exp = vc.expectedRatioByNo[String(r.n)];
+      assert.equal(info ? info.ratio : null, exp);
+    }
+  }
+  for (const sc of vec.settle_cases) {
+    const ev = evaluateSavedCoupon(sc.coupon, sc.dayRes);
+    assert.equal(ev.status, sc.expected.status, sc.name);
+    assert.equal(ev.payout, sc.expected.payout, sc.name);
+    assert.equal(ev.net, sc.expected.net, sc.name);
+    assert.equal(ev.late, sc.expected.late, sc.name);
+  }
 });
 
