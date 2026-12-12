@@ -955,14 +955,30 @@ footer{
     <button type="button" id="btn-google-signin" class="social-btn">Google ile Giriş Yap</button>
   </div>
   <div class="auth-divider">veya</div>
+  <form id="signup-form" method="post" novalidate style="margin-block-end:8px">
+    <p class="soft" style="margin:0 0 10px">Yeni misiniz? E-posta ile ücretsiz üye olun.</p>
+    <div class="field">
+      <label for="signup-email">E-posta</label>
+      <input class="input" type="email" id="signup-email" name="email" autocomplete="email"
+             placeholder="ornek@eposta.com"
+             spellcheck="false" autocorrect="off" autocapitalize="none" enterkeyhint="next" required>
+    </div>
+    <div class="field">
+      <label for="signup-pass">Şifre (en az 8 karakter)</label>
+      <input class="input" type="password" id="signup-pass" name="new-password" autocomplete="new-password"
+             placeholder="••••••••" minlength="8" enterkeyhint="done" required>
+    </div>
+    <button type="submit" id="signup-submit" class="btn primary" style="width:100%;min-height:46px;font-size:.94rem">E-posta ile Üye Ol</button>
+    <div id="signup-error" class="form-error" role="status" aria-live="polite"></div>
+  </form>
   <details id="legacy-login-details" class="sub-details" style="margin-block-end:4px">
-    <summary><span>Mevcut üye girişi (kullanıcı adı / şifre)</span></summary>
+    <summary><span>Mevcut üye girişi (e-posta veya kullanıcı adı)</span></summary>
     <div class="sub-body">
       <form id="login-form" method="post" novalidate>
         <div class="field">
-          <label for="login-email">Kullanıcı Adı</label>
+          <label for="login-email">E-posta veya kullanıcı adı</label>
           <input class="input" type="text" id="login-email" name="username" autocomplete="username"
-                 placeholder="Kullanıcı adınız"
+                 placeholder="E-posta veya kullanıcı adınız"
                  spellcheck="false" autocorrect="off" autocapitalize="none" enterkeyhint="next" required>
         </div>
         <div class="field">
@@ -1058,6 +1074,6 @@ footer{
   </form>
 </dialog>
 
-<script type="module" src="app.js?v=20261212-1"></script>
+<script type="module" src="app.js?v=20261212-2"></script>
 </body>
 </html>

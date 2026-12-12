@@ -661,6 +661,11 @@ const togglePassBtn = document.getElementById("toggle-pass");
 const togglePassUse = document.getElementById("toggle-pass-use");
 const loginSubmit = document.getElementById("login-submit");
 const loginError = document.getElementById("login-error");
+const signupForm = document.getElementById("signup-form");
+const signupEmailInput = document.getElementById("signup-email");
+const signupPassInput = document.getElementById("signup-pass");
+const signupSubmit = document.getElementById("signup-submit");
+const signupError = document.getElementById("signup-error");
 
 // Safari fallback for closedby="any" light dismiss
 if (!("closedBy" in HTMLDialogElement.prototype)) {
@@ -754,6 +759,54 @@ loginForm.addEventListener("submit", async (e) => {
   } finally {
     loginSubmit.disabled = false;
     loginSubmit.textContent = "Giriş Yap";
+  }
+});
+
+signupEmailInput.addEventListener("input", () => { signupError.textContent = ""; signupEmailInput.removeAttribute("aria-invalid"); });
+signupPassInput.addEventListener("input", () => { signupError.textContent = ""; signupPassInput.removeAttribute("aria-invalid"); });
+
+signupForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  signupError.textContent = "";
+  const email = signupEmailInput.value.trim().toLowerCase();
+  const pass = signupPassInput.value;
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 120) {
+    signupEmailInput.setAttribute("aria-invalid", "true");
+    signupError.textContent = "Geçerli bir e-posta adresi girin.";
+    signupEmailInput.focus();
+    return;
+  }
+  if (pass.length < 8) {
+    signupPassInput.setAttribute("aria-invalid", "true");
+    signupError.textContent = "Şifre en az 8 karakter olmalı.";
+    signupPassInput.focus();
+    return;
+  }
+  signupSubmit.disabled = true;
+  signupSubmit.textContent = "Üyelik oluşturuluyor…";
+  try {
+    // Hesap açılınca onAuthStateChanged, members dışındaki Ücretsiz üyelik profilini (user_profiles) kendisi yazar.
+    await createUserWithEmailAndPassword(auth, email, pass);
+    signupPassInput.value = "";
+  } catch (err) {
+    const code = err?.code || "";
+    if (code === "auth/email-already-in-use") {
+      signupError.textContent = "Bu e-posta ile zaten üyelik var. Giriş yapın.";
+    } else if (code === "auth/invalid-email") {
+      signupError.textContent = "Geçerli bir e-posta adresi girin.";
+    } else if (code === "auth/weak-password") {
+      signupError.textContent = "Şifre en az 8 karakter olmalı.";
+    } else if (code === "auth/too-many-requests") {
+      signupError.textContent = "Çok fazla deneme yapıldı. Biraz bekleyip tekrar deneyin.";
+    } else if (code === "auth/operation-not-allowed") {
+      signupError.textContent = "E-posta ile üyelik şu an kapalı.";
+    } else {
+      signupError.textContent = "Üyelik oluşturulamadı. Bağlantınızı kontrol edip tekrar deneyin.";
+    }
+    signupPassInput.focus();
+  } finally {
+    signupSubmit.disabled = false;
+    signupSubmit.textContent = "E-posta ile Üye Ol";
   }
 });
 
