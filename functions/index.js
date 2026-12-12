@@ -160,7 +160,7 @@ export const claimWebPreview = onCall(
  * 3. RevenueCat Abonelik Senkron Webhook'u -> Firestore + Auth Custom Claim
  */
 export const revenuecatWebhook = onRequest(
-  { region: REGION, maxInstances: MAX_INSTANCES },
+  { region: REGION, maxInstances: MAX_INSTANCES, secrets: ["REVENUECAT_WEBHOOK_AUTH"] },
   async (req, res) => {
     if (req.method !== "POST") {
       res.status(405).send("Method Not Allowed");
